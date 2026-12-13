@@ -134,6 +134,28 @@ const SUPABASE_ANON_KEY = window.SUPABASE_CONFIG?.SUPABASE_ANON_KEY || 'sb_publi
 /* ---------- 游戏全部逻辑放在 init() 里，库加载成功后才绑定 ---------- */
 async function init() {
   const bar = document.getElementById('netbar');
+  // DOM 引用全部提前声明（避免 TDZ）
+  const lobby = document.getElementById('lobby');
+  const game = document.getElementById('game');
+  const playerNameInput = document.getElementById('playerName');
+  const btnCreate = document.getElementById('btnCreate');
+  const btnJoin = document.getElementById('btnJoin');
+  const joinRoomInput = document.getElementById('joinRoom');
+  const roomIdBadge = document.getElementById('roomIdBadge');
+  const myRoleBadge = document.getElementById('myRole');
+  const phaseText = document.getElementById('phaseText');
+  const playersGrid = document.getElementById('playersGrid');
+  const dealerCards = document.getElementById('dealerCards');
+  const dealerStatus = document.getElementById('dealerStatus');
+  const actionPanel = document.getElementById('actionPanel');
+  const playerActions = document.getElementById('playerActions');
+  const betInput = document.getElementById('betInput');
+  const btnBet = document.getElementById('btnBet');
+  const btnDeal = document.getElementById('btnDeal');
+  const btnHit = document.getElementById('btnHit');
+  const btnStand = document.getElementById('btnStand');
+  const logEl = document.getElementById('log');
+
   const ok = await loadSupabase();
   if (!ok) {
     bar.className = 'netbar err';
@@ -169,28 +191,6 @@ async function init() {
     document.getElementById('btn-retry').addEventListener('click', () => location.reload());
     return;
   }
-
-  const lobby = document.getElementById('lobby');
-  const game = document.getElementById('game');
-  const playerNameInput = document.getElementById('playerName');
-  const btnCreate = document.getElementById('btnCreate');
-  const btnJoin = document.getElementById('btnJoin');
-  const joinRoomInput = document.getElementById('joinRoom');
-
-  const roomIdBadge = document.getElementById('roomIdBadge');
-  const myRoleBadge = document.getElementById('myRole');
-  const phaseText = document.getElementById('phaseText');
-  const playersGrid = document.getElementById('playersGrid');
-  const dealerCards = document.getElementById('dealerCards');
-  const dealerStatus = document.getElementById('dealerStatus');
-  const actionPanel = document.getElementById('actionPanel');
-  const playerActions = document.getElementById('playerActions');
-  const betInput = document.getElementById('betInput');
-  const btnBet = document.getElementById('btnBet');
-  const btnDeal = document.getElementById('btnDeal');
-  const btnHit = document.getElementById('btnHit');
-  const btnStand = document.getElementById('btnStand');
-  const logEl = document.getElementById('log');
 
   let myId = null;
   let myRoom = null;
