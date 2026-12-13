@@ -30,10 +30,15 @@
   .center { text-align: center; }
   .badge { display: inline-block; padding: 2px 8px; border-radius: 4px; background: #333; font-size: 11px; margin-right: 6px; }
   .me { border-color: #4ade80; } .opponent { border-color: #f87171; }
+  .netbar { position: fixed; top: 0; left: 0; right: 0; padding: 6px 12px; font-size: 12px; text-align: center; z-index: 10; }
+  .netbar.ok { background: #14331f; color: #4ade80; }
+  .netbar.err { background: #3a1414; color: #f87171; }
+  .netbar.wait { background: #33301a; color: #fbbf24; }
 </style>
 </head>
 <body>
-<div class="container">
+<div class="netbar wait" id="netbar">正在连接 Supabase…</div>
+<div class="container" style="padding-top:36px;">
   <h1>🃏 Blackout Multiplayer</h1>
 
   <!-- 房间大厅 -->
@@ -41,11 +46,11 @@
     <h2>房间</h2>
     <div class="row">
       <input type="text" id="playerName" placeholder="你的名字" maxlength="12" value="玩家">
-      <button class="primary" id="btnCreate">创建房间</button>
+      <button class="primary" id="btnCreate" disabled>创建房间</button>
     </div>
     <div class="row">
       <input type="text" id="joinRoom" placeholder="输入房间号">
-      <button class="primary" id="btnJoin">加入房间</button>
+      <button class="primary" id="btnJoin" disabled>加入房间</button>
     </div>
     <div class="small center">房间号是 4 位大写字母/数字，告诉朋友就能一起玩。</div>
   </div>
@@ -89,18 +94,67 @@
   </div>
 </div>
 
-<!-- Supabase JS -->
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<!-- 本地密钥配置 (secrets.js 已在 .gitignore 中，不会被提交) -->
-<script src="secrets.js"></script>
 <script>
-  // 配置：secrets.js（本地，不入库）可覆盖；线上用内置的 publishable key（公开设计，安全靠 RLS）
-  const SUPABASE_URL = window.SUPABASE_CONFIG?.SUPABASE_URL || 'https://gtshzvtrwptlnomppdtb.supabase.co';
-  const SUPABASE_ANON_KEY = window.SUPABASE_CONFIG?.SUPABASE_ANON_KEY || 'sb_publishable_b5XhIrJnTw-A3MVYT8ReaQ_nPF5_JDX';
+/* ---------- 多 CDN 加载器：jsdelivr 打不开就自动换源 ---------- */
+function loadScript(src, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    const timer = setTimeout(() => { s.remove(); reject(new Error('timeout ' + src)); }, timeoutMs || 8000);
+    s.src = src;
+    s.onload = () => { clearTimeout(timer); resolve(); };
+    s.onerror = () => { clearTimeout(timer); s.remove(); reject(new Error('failed ' + src)); };
+    document.head.appendChild(s);
+  });
+}
+const SUPABASE_CDNS = [
+  'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js',
+  'https://unpkg.com/@supabase/supabase-js@2/dist/umd/supabase.js',
+  'https://registry.npmmirror.com/@supabase/supabase-js/latest/files/dist/umd/supabase.js',
+  'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js'
+];
+async function loadSupabase() {
+  const bar = document.getElementById('netbar');
+  for (const src of SUPABASE_CDNS) {
+    bar.textContent = '正在连接 Supabase…（' + new URL(src).host + '）';
+    try {
+      await loadScript(src, 8000);
+      if (window.supabase && window.supabase.createClient) return true;
+    } catch (e) { /* 换下一个源 */ }
+  }
+  return false;
+}
+</script>
+<!-- 本地密钥配置（secrets.js 已在 .gitignore 中，不会被提交；不存在时用内置 key） -->
+<script src="secrets.js" onerror="/* 本地文件，线上不存在属正常 */"></script>
+<script>
+/* ---------- 配置 ---------- */
+const SUPABASE_URL = window.SUPABASE_CONFIG?.SUPABASE_URL || 'https://gtshzvtrwptlnomppdtb.supabase.co';
+const SUPABASE_ANON_KEY = window.SUPABASE_CONFIG?.SUPABASE_ANON_KEY || 'sb_publishable_b5XhIrJnTw-A3MVYT8ReaQ_nPF5_JDX';
 
-  const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+/* ---------- 游戏全部逻辑放在 init() 里，库加载成功后才绑定 ---------- */
+async function init() {
+  const bar = document.getElementById('netbar');
+  const ok = await loadSupabase();
+  if (!ok) {
+    bar.className = 'netbar err';
+    bar.textContent = '❌ Supabase 库加载失败（所有 CDN 都不可达）。请检查网络或换一个网络环境刷新重试。';
+    return;
+  }
+  let client;
+  try {
+    client = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    // 用一次真实请求验证连通性
+    const probe = await client.from('rooms').select('code').limit(1);
+    if (probe.error) throw new Error(probe.error.message);
+    bar.className = 'netbar ok';
+    bar.textContent = '✓ 已连接 Supabase';
+    setTimeout(() => bar.classList.add('hidden'), 2500);
+  } catch (e) {
+    bar.className = 'netbar err';
+    bar.textContent = '❌ 连接 Supabase 失败：' + e.message;
+    return;
+  }
 
-  // DOM
   const lobby = document.getElementById('lobby');
   const game = document.getElementById('game');
   const playerNameInput = document.getElementById('playerName');
@@ -128,6 +182,8 @@
   let isHost = false;
   let channel = null;
 
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
   function log(msg) {
     const d = document.createElement('div');
     d.textContent = msg;
@@ -135,9 +191,7 @@
     logEl.scrollTop = logEl.scrollHeight;
   }
 
-  function randId() {
-    return Math.random().toString(36).slice(2, 8);
-  }
+  function randId() { return Math.random().toString(36).slice(2, 8); }
 
   function createDeck() {
     const ranks = ['A','2','3','4','5','6','7','8','9','10','J','Q','K'];
@@ -158,13 +212,34 @@
     return { total, bust: total > 21 };
   }
 
-  function cardFace(c) {
-    return c.rank + c.suit;
+  function cardFace(c) { return c.rank + c.suit; }
+
+  /** 读取房间并渲染；可重试（replica 偶发延迟） */
+  async function fetchRoom(retries) {
+    for (let i = 0; i < (retries || 1); i++) {
+      const { data, error } = await client.from('rooms').select('state').eq('code', myRoom).maybeSingle();
+      if (!error && data) return data.state;
+      await sleep(400);
+    }
+    return null;
   }
 
-  // ==================== 房间 ====================
+  async function updateRoom(mutate) {
+    const room = await fetchRoom(3);
+    if (!room) { log('⚠️ 读取房间失败，请重试'); return null; }
+    mutate(room);
+    const { error } = await client.from('rooms')
+      .update({ state: room, updated_at: new Date().toISOString() })
+      .eq('code', myRoom);
+    if (error) { log('⚠️ 更新失败：' + error.message); return null; }
+    render(room);   // 本地立即反馈，不等推送
+    return room;
+  }
+
+  /* ==================== 房间 ==================== */
   btnCreate.addEventListener('click', async () => {
     const name = playerNameInput.value.trim() || '玩家';
+    btnCreate.disabled = true;
     const roomId = Math.random().toString(36).slice(2, 6).toUpperCase();
     myId = randId();
     myRoom = roomId;
@@ -172,50 +247,45 @@
 
     const initialState = {
       code: roomId,
-      phase: 'lobby',
+      phase: 'betting',
       deck: createDeck(),
       dealer: [],
+      hands: {},
+      currentTurn: null,
       players: {
         [myId]: { name, isHost: true, hand: [], bet: 0, status: 'waiting', score: 0 }
       }
     };
 
-    const { error } = await supabase
-      .from('rooms')
-      .insert([{ code: roomId, state: initialState }]);
-
+    const { error } = await client.from('rooms').insert([{ code: roomId, state: initialState }]);
+    btnCreate.disabled = false;
     if (error) { alert('创建失败：' + error.message); return; }
-    enterRoom(roomId);
+    await enterRoom(roomId);
+    log('房间已创建，把房间号 ' + roomId + ' 告诉朋友');
   });
 
   btnJoin.addEventListener('click', async () => {
     const name = playerNameInput.value.trim() || '玩家';
     const rid = joinRoomInput.value.trim().toUpperCase();
     if (!rid) return alert('请输入房间号');
+    btnJoin.disabled = true;
     myId = randId();
     myRoom = rid;
     isHost = false;
 
-    const { data, error } = await supabase
-      .from('rooms')
-      .select('state')
-      .eq('code', rid)
-      .single();
+    const room = await fetchRoom(3);
+    btnJoin.disabled = false;
+    if (!room) return alert('房间不存在或网络异常');
 
-    if (error || !data) return alert('房间不存在');
-    const room = data.state;
-    room.players[myId] = { name, isHost: false, hand: [], bet: 0, status: 'waiting', score: 0 };
-
-    const { error: updErr } = await supabase
-      .from('rooms')
-      .update({ state: room, updated_at: new Date().toISOString() })
-      .eq('code', rid);
-
-    if (updErr) { alert('加入失败：' + updErr.message); return; }
-    enterRoom(rid);
+    const joined = await updateRoom(r => {
+      r.players[myId] = { name, isHost: false, hand: [], bet: 0, status: 'waiting', score: 0 };
+    });
+    if (!joined) return alert('加入失败，请重试');
+    await enterRoom(rid);
+    log('你已加入房间 ' + rid);
   });
 
-  function enterRoom(roomId) {
+  async function enterRoom(roomId) {
     myRoom = roomId;
     lobby.classList.add('hidden');
     game.classList.remove('hidden');
@@ -223,191 +293,176 @@
     myRoleBadge.textContent = isHost ? '房主' : '玩家';
     myRoleBadge.style.background = isHost ? '#4ade80' : '#f87171';
 
-    channel = supabase
-      .channel(`room:${myRoom}`)
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'rooms', filter: `code=eq.${myRoom}` }, (payload) => {
-        render(payload.new.state);
-      })
-      .subscribe();
+    // 立即拉取一次并渲染（不等推送）
+    const room = await fetchRoom(3);
+    if (room) render(room);
+
+    // 订阅实时变化（别人操作时自动刷新）
+    if (channel) client.removeChannel(channel);
+    channel = client.channel('room:' + myRoom)
+      .on('postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'rooms', filter: 'code=eq.' + myRoom },
+        (payload) => render(payload.new.state))
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') log('🔔 实时同步已开启');
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') log('⚠️ 实时同步异常：' + status);
+      });
   }
 
-  // ==================== 渲染 ====================
+  /* ==================== 渲染 ==================== */
   function render(data) {
     if (!data) return;
-    phaseText.textContent = data.phase.toUpperCase();
+    phaseText.textContent = (data.phase || '').toUpperCase();
     playersGrid.innerHTML = '';
 
     for (const [pid, p] of Object.entries(data.players || {})) {
       const el = document.createElement('div');
       el.className = 'hand ' + (pid === myId ? 'me' : 'opponent');
       el.innerHTML = `
-        <h3>${p.name} ${pid === myId ? '(你)' : ''}</h3>
-        <div class="cards" id="cards-${pid}"></div>
-        <div class="status" id="status-${pid}">等待中</div>
+        <h3>${(p.name || '玩家').replace(/</g,'&lt;')} ${pid === myId ? '(你)' : ''}</h3>
+        <div class="cards"></div>
+        <div class="status"></div>
       `;
       playersGrid.appendChild(el);
 
-      const cardBox = el.querySelector('#cards-' + pid);
-      const statusBox = el.querySelector('#status-' + pid);
+      const cardBox = el.querySelector('.cards');
+      const statusBox = el.querySelector('.status');
 
-      if (p.hand && p.hand.length > 0) {
-        cardBox.innerHTML = p.hand.map((c, i) => {
+      const hand = data.hands?.[pid] || p.hand || [];
+      if (hand.length > 0) {
+        cardBox.innerHTML = hand.map((c, i) => {
           const down = (pid !== myId && i === 1 && data.phase !== 'settled') ? ' down' : '';
           return `<div class="card-img${down}">${down ? '?' : cardFace(c)}</div>`;
         }).join('');
       }
 
+      const hv = handValue(hand);
       let txt = '';
-      if (p.bet > 0) txt += `下注 ${p.bet}  `;
-      if (p.status) txt += p.status;
-      if (p.score > 0) txt += ` | 点数 ${p.score}`;
-      statusBox.textContent = txt || '等待中';
-      statusBox.className = 'status ' + (p.status === 'win' ? 'win' : p.status === 'lose' ? 'lose' : p.status === 'push' ? 'push' : '');
+      if (p.bet > 0) txt += `下注 ${p.bet} · `;
+      if (hand.length > 0) txt += `点数 ${hv.total}${hv.bust ? '（爆）' : ''} · `;
+      txt += p.status || '等待中';
+      statusBox.textContent = txt;
+      statusBox.className = 'status ' + (['win','blackjack'].includes(p.status) ? 'win' : ['lose','bust'].includes(p.status) ? 'lose' : p.status === 'push' ? 'push' : '');
     }
 
-    dealerCards.innerHTML = (data.dealer || []).map((c, i) => {
+    const dealer = data.dealer || [];
+    dealerCards.innerHTML = dealer.map((c, i) => {
       const down = (i === 1 && data.phase !== 'settled') ? ' down' : '';
       return `<div class="card-img${down}">${down ? '?' : cardFace(c)}</div>`;
     }).join('');
-    dealerStatus.textContent = data.phase === 'settled' ? `庄家点数 ${handValue(data.dealer || []).total}` : '';
-
+    dealerStatus.textContent = (data.phase === 'settled' && dealer.length > 1)
+      ? `庄家点数 ${handValue(dealer).total}` : '';
 
     const me = data.players?.[myId];
-    const myTurn = data.phase === 'playing' && me && me.status === 'playing';
+    const myTurn = data.phase === 'playing' && data.currentTurn === myId && me && me.status === 'playing';
 
     actionPanel.classList.add('hidden');
     playerActions.classList.add('hidden');
 
     if (data.phase === 'betting') {
-      if (isHost) {
-        actionPanel.classList.remove('hidden');
-        btnDeal.disabled = Object.values(data.players || {}).some(p => p.bet <= 0);
-      } else if (me && me.bet <= 0) {
-        actionPanel.classList.remove('hidden');
-      }
-    }
-
-    if (data.phase === 'playing') {
-      playerActions.classList.toggle('hidden', !myTurn);
-      if (isHost) actionPanel.classList.remove('hidden');
-    }
-
-    if (data.phase === 'settled') {
       actionPanel.classList.remove('hidden');
-      btnDeal.textContent = '下一局';
+      btnDeal.textContent = isHost ? '发牌（开始局）' : '等待房主发牌…';
+      btnDeal.disabled = !isHost;
+      btnBet.disabled = false;
+    } else if (data.phase === 'playing') {
+      btnDeal.disabled = true;
+      if (isHost) { actionPanel.classList.remove('hidden'); btnDeal.textContent = '等待玩家操作…'; }
+      playerActions.classList.toggle('hidden', !myTurn);
+    } else if (data.phase === 'settled') {
+      if (isHost) { actionPanel.classList.remove('hidden'); btnDeal.textContent = '下一局'; btnDeal.disabled = false; }
       playerActions.classList.add('hidden');
     }
   }
 
-  // ==================== 操作 ====================
+  /* ==================== 操作 ==================== */
   btnBet.addEventListener('click', async () => {
     const amt = parseInt(betInput.value) || 0;
     if (amt <= 0) return;
-    const { data, error } = await supabase
-      .from('rooms')
-      .select('state')
-      .eq('code', myRoom)
-      .single();
-    if (error) return;
-    const room = data.state;
-    room.players[myId].bet = amt;
-    await supabase.from('rooms').update({ state: room, updated_at: new Date().toISOString() }).eq('code', myRoom);
+    await updateRoom(r => { r.players[myId].bet = amt; });
     log(`你下注了 ${amt}`);
   });
 
   btnDeal.addEventListener('click', async () => {
     if (!isHost) return;
-    const { data, error } = await supabase
-      .from('rooms')
-      .select('state')
-      .eq('code', myRoom)
-      .single();
-    if (error) return;
-    const room = data.state;
-    const players = Object.entries(room.players || {});
-    if (players.some(([,p]) => p.bet <= 0)) return alert('所有人都要下注才能发牌');
-
-    const deck = createDeck();
-    const hands = {};
-    for (const [pid] of players) hands[pid] = [deck.pop(), deck.pop()];
-    const dealer = [deck.pop(), deck.pop()];
-
-    room.phase = 'playing';
-    room.deck = deck;
-    room.dealer = dealer;
-    room.hands = hands;
-
-    await supabase.from('rooms').update({ state: room, updated_at: new Date().toISOString() }).eq('code', myRoom);
+    await updateRoom(room => {
+      const players = Object.keys(room.players || {});
+      if (data_phase(players, room)) { alert('所有人都要下注才能发牌'); return; }
+      const deck = createDeck();
+      const hands = {};
+      for (const pid of players) hands[pid] = [deck.pop(), deck.pop()];
+      const dealer = [deck.pop(), deck.pop()];
+      room.phase = 'playing';
+      room.deck = deck;
+      room.dealer = dealer;
+      room.hands = hands;
+      room.currentTurn = players[0];
+      for (const pid of players) room.players[pid].status = 'playing';
+    });
     log('发牌完毕，游戏开始');
   });
 
+  function data_phase(players, room) {
+    return players.some(pid => !room.players[pid].bet || room.players[pid].bet <= 0);
+  }
+
   btnHit.addEventListener('click', async () => {
-    const { data, error } = await supabase
-      .from('rooms')
-      .select('state')
-      .eq('code', myRoom)
-      .single();
-    if (error) return;
-    const room = data.state;
-    const hand = [...(room.hands?.[myId] || [])];
-    hand.push(room.deck.pop());
-    room.hands[myId] = hand;
-    room.deck = room.deck.slice(); // force new array ref for Supabase
-    const v = handValue(hand);
-    if (v.bust || v.total === 21) {
-      room.players[myId].status = v.bust ? 'bust' : 'stand';
-      nextTurn(room);
-    }
-    await supabase.from('rooms').update({ state: room, updated_at: new Date().toISOString() }).eq('code', myRoom);
+    await updateRoom(room => {
+      if (room.phase !== 'playing' || room.currentTurn !== myId) return;
+      const hand = [...(room.hands[myId] || [])];
+      if (!room.deck || !room.deck.length) return;
+      hand.push(room.deck.pop());
+      room.hands[myId] = hand;
+      const v = handValue(hand);
+      if (v.bust) { room.players[myId].status = 'bust'; advanceTurn(room); }
+      else if (v.total === 21) { room.players[myId].status = 'stand'; advanceTurn(room); }
+    });
   });
 
   btnStand.addEventListener('click', async () => {
-    const { data, error } = await supabase
-      .from('rooms')
-      .select('state')
-      .eq('code', myRoom)
-      .single();
-    if (error) return;
-    const room = data.state;
-    room.players[myId].status = 'stand';
-    await supabase.from('rooms').update({ state: room, updated_at: new Date().toISOString() }).eq('code', myRoom);
-    nextTurn(room);
+    await updateRoom(room => {
+      if (room.phase !== 'playing' || room.currentTurn !== myId) return;
+      room.players[myId].status = 'stand';
+      advanceTurn(room);
+    });
   });
 
-  async function nextTurn(room) {
-    if (!isHost) return;
+  /** 轮到下一个还没结束的玩家；全结束则庄家补牌并结算 */
+  function advanceTurn(room) {
     const pids = Object.keys(room.players || {});
-    let idx = pids.indexOf(room.currentTurn || pids[0]);
-    idx++;
-    if (idx >= pids.length) {
-      await dealerPlay(room);
-      return;
+    const from = pids.indexOf(room.currentTurn);
+    for (let i = from + 1; i < pids.length; i++) {
+      const p = room.players[pids[i]];
+      if (p.status === 'playing' || p.status === 'waiting') {
+        room.currentTurn = pids[i];
+        return;
+      }
     }
-    room.currentTurn = pids[idx];
-    await supabase.from('rooms').update({ state: room, updated_at: new Date().toISOString() }).eq('code', myRoom);
-  }
-
-  async function dealerPlay(room) {
+    // 全部结束 → 庄家按规则补牌
     const dealer = [...(room.dealer || [])];
-    while (handValue(dealer).total < 17) {
-      dealer.push(room.deck.pop());
-    }
+    while (handValue(dealer).total < 17 && room.deck.length) dealer.push(room.deck.pop());
     room.dealer = dealer;
     room.phase = 'settled';
+    room.currentTurn = null;
 
     const dv = handValue(dealer);
-    for (const [pid, p] of Object.entries(room.players || {})) {
-      const hv = handValue(p.hand || []);
-      let result = 'push';
-      if (hv.bust) result = 'lose';
-      else if (dv.bust || hv.total > dv.total) result = 'win';
-      else if (hv.total < dv.total) result = 'lose';
-      p.status = result;
+    for (const pid of pids) {
+      const p = room.players[pid];
+      const hv = handValue(room.hands[pid] || []);
+      if (hv.bust) p.status = 'bust';
+      else if (dv.bust || hv.total > dv.total) p.status = 'win';
+      else if (hv.total < dv.total) p.status = 'lose';
+      else p.status = 'push';
     }
-
-    await supabase.from('rooms').update({ state: room, updated_at: new Date().toISOString() }).eq('code', myRoom);
-    log('局结束，查看结果');
   }
+}
+
+/* ---------- 启动 ---------- */
+init().catch(e => {
+  const bar = document.getElementById('netbar');
+  bar.className = 'netbar err';
+  bar.textContent = '❌ 出错：' + (e && e.message ? e.message : e);
+  console.error(e);
+});
 </script>
 </body>
 </html>
