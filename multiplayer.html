@@ -856,6 +856,7 @@ async function loadSupabase() {
           ? 'Place your bet, then press <strong>Deal</strong>. Only seats with a bet are dealt in.'
           : 'Place your bet. The host deals when everyone is in.';
       case 'playing': {
+        if (me && me.status === 'watching') return 'You slid into a hand in progress. Chips back in the circle next round.';
         const turn = room.players && room.players[room.currentTurn];
         if (room.currentTurn === myId) return 'Your move.';
         return `Waiting for <strong>${esc(turn ? turn.name : '…')}</strong>…`;
@@ -1190,7 +1191,7 @@ async function loadSupabase() {
         await sleep(800);
       }
       if (probeErr) throw new Error('database: ' + probeErr);
-      setBar('ok', 'Welcome to the underground. Take a seat.');
+      setBar('ok', 'Welcome to the underground (build 9). Take a seat.');
       setTimeout(() => { bar.hidden = true; }, 3500);
       btnCreate.disabled = false;
       btnJoin.disabled = false;
