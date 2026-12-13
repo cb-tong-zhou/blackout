@@ -149,6 +149,9 @@ async function init() {
     bar.className = 'netbar ok';
     bar.textContent = '✓ 已连接 Supabase';
     setTimeout(() => bar.classList.add('hidden'), 2500);
+    // 连接成功后启用大厅按钮
+    btnCreate.disabled = false;
+    btnJoin.disabled = false;
   } catch (e) {
     bar.className = 'netbar err';
     bar.textContent = '❌ 连接 Supabase 失败：' + e.message;
