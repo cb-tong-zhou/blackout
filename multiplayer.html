@@ -90,7 +90,10 @@
     color: var(--cream); font-family: var(--body); font-size: 1.05rem; text-align: center; letter-spacing: 0.08em;
   }
   .namebox:focus { outline: 2px solid var(--brass-bright); outline-offset: 2px; }
-  .codebox { font-family: var(--display); letter-spacing: 0.4em; text-transform: uppercase; }
+  .codebox { font-family: var(--display); letter-spacing: 0.4em; text-transform: uppercase; font-size: 1.25rem; }
+  .joinrow { display: flex; gap: 10px; width: 100%; }
+  .joinrow .namebox { flex: 1; min-width: 0; }
+  .joinrow .btn { width: auto; flex: 0 0 auto; padding-inline: clamp(18px, 4vw, 30px); }
 
   @keyframes rise { from { opacity: 0; transform: translateY(8px); filter: blur(3px); } to { opacity: 1; transform: none; filter: none; } }
   @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
@@ -215,9 +218,9 @@
       <nav class="menu" aria-label="Main menu">
         <input class="namebox reveal" style="--d:.4s" type="text" id="playerName" maxlength="14" placeholder="Your name at the table" autocomplete="off">
         <button class="btn primary reveal" style="--d:.48s" type="button" id="btnCreate" disabled>Create a table</button>
-        <div class="reveal" style="--d:.56s; display:flex; gap:8px; width:100%;">
-          <input class="namebox codebox" type="text" id="joinRoom" maxlength="4" placeholder="CODE" autocomplete="off" style="flex:1; min-width:0;">
-          <button class="btn reveal" style="--d:.6s" type="button" id="btnJoin" disabled style="width:auto;">Join</button>
+        <div class="joinrow reveal" style="--d:.56s">
+          <input class="namebox codebox" type="text" id="joinRoom" maxlength="4" placeholder="CODE" autocomplete="off" autocapitalize="characters">
+          <button class="btn reveal" style="--d:.6s" type="button" id="btnJoin" disabled>Join</button>
         </div>
       </nav>
     </section>
