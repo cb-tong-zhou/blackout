@@ -741,7 +741,6 @@ async function loadSupabase() {
   let myId = null, myRoom = null, isHost = false, channel = null;
   let room = null;                 // the shared state object from the DB
   let busy = false, epoch = 0;
-  let pendingBet = 0;
 
   const playersOf = () => Object.entries((room && room.players) || {});
   const amIn = (r) => r && r.players && Object.prototype.hasOwnProperty.call(r.players, myId);
@@ -848,7 +847,7 @@ async function loadSupabase() {
     switch (room.phase) {
       case 'betting':
         if (me && me.bankroll < MIN_CHIP) return 'You are out of chips.';
-        if (pendingBet > 0) return `Bet <strong>${fmt(pendingBet)}</strong>. Add chips${isHost ? ', or press Deal. Only seats with a bet are dealt in.' : '.'}`;
+        if ((me?.bet || 0) > 0) return `Bet <strong>${fmt(me.bet)}</strong> in the circle.${isHost ? ' Press Deal when the table is ready. Only seats with a bet are dealt in.' : ' The host deals when everyone is in.'}`;
         return isHost
           ? 'Place your bet, then press <strong>Deal</strong>. Only seats with a bet are dealt in.'
           : 'Place your bet. The host deals when everyone is in.';
@@ -885,12 +884,12 @@ async function loadSupabase() {
     if (!panels.bet.hidden) {
       chipBtns.forEach(c => {
         const a = +c.dataset.amount;
-        c.disabled = busy || pendingBet + a > (me ? me.bankroll : 0);
+        c.disabled = busy || a > (me ? me.bankroll - (me.bet || 0) : 0);
       });
-      btnClear.disabled = busy || pendingBet === 0;
+      btnClear.disabled = busy || !((me?.bet || 0) > 0);
       btnDeal.disabled = busy || (isHost ? (!amIn(room) || !playersOf().some(([, pl]) => (pl.bet || 0) > 0)) : true);
       btnDeal.textContent = isHost ? 'Deal' : 'Host deals';
-      betAmount.textContent = fmt(pendingBet);
+      betAmount.textContent = fmt(me?.bet || 0);
     }
     if (!panels.play.hidden) {
       btnHit.disabled = busy;
@@ -927,7 +926,6 @@ async function loadSupabase() {
     roomtag.textContent = code;
     resetCards();
     handEls.forEach(el => el.remove()); handEls.clear();
-    pendingBet = 0;
     setMode('table');
     const r = await fetchRoom(4);
     if (r) applyState(r);
@@ -957,7 +955,7 @@ async function loadSupabase() {
       });
     }
     if (channel) { client.removeChannel(channel); channel = null; }
-    myRoom = null; room = null; isHost = false; pendingBet = 0;
+    myRoom = null; room = null; isHost = false;
     resetCards();
     handEls.forEach(el => el.remove()); handEls.clear();
     setMode('menu');
@@ -970,23 +968,23 @@ async function loadSupabase() {
     try { await fn(); } finally { if (e === epoch) { busy = false; render(); } }
   }
 
-  function chip(a) {
-    const me = room?.players?.[myId];
-    if (!me || room.phase !== 'betting') return;
-    if (pendingBet + a > me.bankroll) return;
-    pendingBet += a;
-    render();
-  }
-  function clearBet() { pendingBet = 0; render(); }
-
-  async function placeBet() {
-    const amt = pendingBet;
-    if (amt <= 0) return;
-    await act(async () => {
-      await updateRoom(r => { r.players[myId].bet = (r.players[myId].bet || 0) + amt; });
-      pendingBet = 0;
+  // 点击筹码：立即同步到房间（bankroll 在发牌时才扣）
+  chipBtns.forEach(c => c.addEventListener('click', () => act(async () => {
+    const a = +c.dataset.amount;
+    await updateRoom(r => {
+      const me = r.players[myId];
+      if (!me || r.phase !== 'betting') return;
+      if (a > me.bankroll - (me.bet || 0)) return;
+      me.bet = (me.bet || 0) + a;
     });
-  }
+  })));
+
+  btnClear.addEventListener('click', () => act(async () => {
+    await updateRoom(r => {
+      const me = r.players[myId];
+      if (me && r.phase === 'betting') me.bet = 0;
+    });
+  }));
 
   btnDeal.addEventListener('click', () => act(async () => {
     if (!isHost || !room || room.phase === 'playing') return;
