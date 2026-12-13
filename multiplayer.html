@@ -143,18 +143,30 @@ async function init() {
   let client;
   try {
     client = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-    // 用一次真实请求验证连通性
-    const probe = await client.from('rooms').select('code').limit(1);
-    if (probe.error) throw new Error(probe.error.message);
+    // 用真实请求验证连通性，自动重试 3 次
+    let probeErr = null;
+    for (let i = 0; i < 3; i++) {
+      const probe = await client.from('rooms').select('code').limit(1);
+      if (!probe.error) { probeErr = null; break; }
+      probeErr = probe.error.message;
+      await sleep(800);
+    }
+    if (probeErr) throw new Error('数据库探测失败：' + probeErr);
     bar.className = 'netbar ok';
-    bar.textContent = '✓ 已连接 Supabase';
-    setTimeout(() => bar.classList.add('hidden'), 2500);
+    bar.textContent = '✓ 已连接 Supabase（v6）';
+    setTimeout(() => bar.classList.add('hidden'), 4000);
     // 连接成功后启用大厅按钮
     btnCreate.disabled = false;
     btnJoin.disabled = false;
   } catch (e) {
     bar.className = 'netbar err';
-    bar.textContent = '❌ 连接 Supabase 失败：' + e.message;
+    const msg = (e && e.message) || String(e);
+    const hint = msg.includes('Failed to fetch') || msg.includes('NetworkError')
+      ? '（网络请求被拦截：请关掉广告拦截插件，或换网络/热点后点重试；也可能是浏览器缓存了旧页面，请 Cmd+Shift+R 强制刷新）'
+      : '';
+    bar.innerHTML = '❌ 连接 Supabase 失败：' + msg.replace(/</g,'&lt;') + hint +
+      ' <button id="btn-retry" style="margin-left:8px;padding:2px 10px;">重试</button>';
+    document.getElementById('btn-retry').addEventListener('click', () => location.reload());
     return;
   }
 
