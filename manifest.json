@@ -1,0 +1,19 @@
+{
+  "name": "Blackout: The Underground Table",
+  "short_name": "Blackout",
+  "description": "A single-player blackjack game against the house. No other players, no online play.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#060403",
+  "theme_color": "#060403",
+  "icons": [
+    {
+      "src": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI1MTIiIGhlaWdodD0iNTEyIiB2aWV3Qm94PSIwIDAgNTEyIDUxMiI+CiAgPGNpcmNsZSBjeD0iMjU2IiBjeT0iMjU2IiByPSIyNTYiIGZpbGw9IiMwNjA0MDMiLz4KICA8Y2lyY2xlIGN4PSIyNTYiIGN5PSIyNTYiIHI9IjIyMCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZDRhZjVhIiBzdHJva2Utd2lkdGg0PSIxNiIvPgogIDxwYXRoIGQ9Ik0yNTYgMTI4Yy03MC41IDAtMTI4IDU3LjUtMTI4IDEyOHM1Ny41IDEyOCAxMjggMTI4IDEyOC01Ny41IDEyOC0xMjhTNzIzLjUgMTI4IDI1NiAxMjhaIiBmaWxsPSJub25lIiBzdHJva2U9IiNGRkUiIHN0cm9rZS13aWR0aD0iOCIgc3Ryb2tlLWRhc2hhcnJheT0iMTYgMTYiLz4KICA8dGV4dCB4PSIyNTYiIHk9IjMwMCIgZm9udC1mYW1pbHk9Ikdlb3JnaWEsIHNlcmlmIiBmb250LXdlaWdodD0iNzAwIiBmb250LXNpemU9IjExMCIgZmlsbD0iI0ZGUiIgdGV4dC1hbmNob3I9Im1pZGRsZSIgZHlzLWFudmVyc2UtYmFzZS1saW5lPSIwLjMzZW0iPkJsYWNrb3V0PC90ZXh0Pgo8L3N2Zz4=",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

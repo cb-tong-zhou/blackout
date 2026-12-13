@@ -7,6 +7,13 @@
 <meta name="claude:search" content="Blackout: The Underground Table, a single-player blackjack game against the house. A dim speakeasy room lit by one hanging lamp, with drifting smoke and a flickering light. Welcome screen with Start Game, Rules, Settings and Exit, then a felt table with a 6-deck shoe, betting chips, hit, stand, double down, split and insurance. Noir casino look with chiaroscuro lighting.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;700&display=swap">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='50' fill='%23060403'/%3E%3Ccircle cx='50' cy='50' r='44' fill='none' stroke='%23d4af5a' stroke-width='4'/%3E%3Cpath d='M50 25 L50 75 M25 50 L75 50' stroke='%23d4af5a' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
+<meta property="og:title" content="Blackout: The Underground Table">
+<meta property="og:description" content="A single-player blackjack game against the house. Noir casino look with chiaroscuro lighting.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://cb-tong-zhou.github.io/blackout/">
+<meta name="theme-color" content="#060403">
 <style>
   /* Layout: one dark room shared by every screen. The menu stacks in the lit centre column; the table screen is a grid of
      header, house hand, felt print, banner, player hands and controls, all sitting on the felt drawn in the canvas. */
@@ -399,6 +406,7 @@
       <div class="hud-left">
         <button class="btn small" type="button" data-action="leave">Leave table</button>
         <button class="btn small" type="button" data-action="rules">Rules</button>
+        <button class="btn small" type="button" data-action="history">History</button>
       </div>
       <div class="shoe" aria-label="Shoe status">
         <span>Shoe <b id="shoe-count">312</b></span>
@@ -445,6 +453,7 @@
         <button class="btn" type="button" id="btn-stand" data-action="stand">Stand<span class="key">S</span></button>
         <button class="btn" type="button" id="btn-double" data-action="double">Double down<span class="key">D</span></button>
         <button class="btn" type="button" id="btn-split" data-action="split">Split<span class="key">P</span></button>
+        <button class="btn" type="button" id="btn-surrender" data-action="surrender">Surrender<span class="key">R</span></button>
       </div>
 
       <div class="panel" id="panel-next" hidden>
@@ -474,6 +483,14 @@
         <button class="btn primary" type="button" data-action="stay">Stay</button>
         <button class="btn" type="button" data-action="confirm-leave">Leave</button>
       </div>
+    </div>
+  </div>
+
+  <div class="overlay" id="dlg-history" data-overlay hidden>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="history-title" tabindex="-1">
+      <h2 class="heading" id="history-title">Recent rounds</h2>
+      <div class="rules-body" id="history-body"></div>
+      <div class="actions"><button class="btn" type="button" data-action="close-history">Close</button></div>
     </div>
   </div>
 
@@ -507,7 +524,7 @@
     dealerHitsSoft17: false,     // dealer stands on every 17
     doubleAfterSplit: true,
     resplitAces: false,
-    surrender: false,
+    surrender: true,
     cutCardMin: 60,              // the cut card shows up when this many cards are left...
     cutCardMax: 85,              // ...(somewhere between these two numbers)
     riffles: 24                  // how many times the whole shoe is riffled (measured: 24 leaves no trace of the old order)
@@ -686,7 +703,12 @@
       opts = opts || {};
       this.rng = makeRng(opts.seed);
       this.shoe = new Shoe(this.rng);
-      this.bankroll = opts.bankroll != null ? opts.bankroll : RULES.startBankroll;
+      let saved = RULES.startBankroll;
+      try {
+        const raw = localStorage.getItem('blackout.bankroll');
+        if (raw != null) { const n = Number(raw); if (!isNaN(n)) saved = n; }
+      } catch (e) { /* storage unavailable */ }
+      this.bankroll = opts.bankroll != null ? opts.bankroll : saved;
       this.pending = 0;          // the bet being placed
       this.lastBet = 0;
       this.phase = 'betting';    // betting | insurance | player | dealer | settled | broke
@@ -697,6 +719,19 @@
       this.dealerBlackjack = false;
       this.roundNet = 0;
       this.roundNumber = 0;
+      this.history = [];         // last N round results
+      this.maxHistory = 10;
+      try {
+        const raw = localStorage.getItem('blackout.history');
+        if (raw) { this.history = JSON.parse(raw); }
+      } catch (e) { /* storage unavailable */ }
+    }
+
+    _save() {
+      try {
+        localStorage.setItem('blackout.bankroll', String(this.bankroll));
+        localStorage.setItem('blackout.history', JSON.stringify(this.history.slice(-this.maxHistory)));
+      } catch (e) { /* storage unavailable */ }
     }
 
     /* ----- betting ----- */
@@ -796,6 +831,25 @@
         && this.hands.length < RULES.maxHands && this.bankroll >= h.bet;
     }
 
+    canSurrender() {
+      if (this.phase !== 'player') return false;
+      const h = this.hand;
+      return !h.done && h.cards.length === 2 && !h.splitAces && this.hands.length === 1;
+    }
+
+    /** Late surrender: give up half the bet and end the hand immediately. */
+    surrender() {
+      if (!this.canSurrender()) throw new Error('Cannot surrender now');
+      const h = this.hand;
+      const half = Math.floor(h.bet / 2);
+      this.bankroll += half;               // return half the bet
+      h.done = true;
+      h.result = 'surrender';
+      h.net = -half;
+      h.ret = half;
+      this._advance();
+    }
+
     hit() {
       if (!this.canHit()) throw new Error('Cannot hit');
       const h = this.hand;
@@ -873,6 +927,7 @@
       this.dealerBlackjack = dealerBJ;
       let net = 0;
       for (const h of this.hands) {
+        if (h.result !== null) { net += h.net; continue; }   // already settled (e.g. surrender)
         const v = handValue(h.cards);
         const natural = !h.fromSplit && isTwoCard21(h.cards);
         let result, ret;
@@ -891,6 +946,15 @@
       this.roundNet = net;
       this.dealer.holeHidden = false;
       this.phase = 'settled';
+      this.history.unshift({
+        round: this.roundNumber,
+        net: net,
+        bankroll: this.bankroll,
+        dealerBJ: this.dealerBlackjack,
+        results: this.hands.map(h => ({ result: h.result, net: h.net }))
+      });
+      if (this.history.length > this.maxHistory) this.history.length = this.maxHistory;
+      this._save();
     }
 
     /* ----- between rounds ----- */
@@ -936,8 +1000,10 @@
       this.pending = 0;
       this.lastBet = 0;
       this.roundNet = 0;
+      this.history = [];
       this.shoe.shuffle();
       this.phase = 'betting';
+      this._save();
     }
 
     cardsOnTable() {
@@ -1345,7 +1411,7 @@
   const screens = { menu: $('screen-menu'), settings: $('screen-settings') };
   const farewell = $('farewell');
   const btnSmoke = $('btn-smoke'), btnFlicker = $('btn-flicker'), btnFullscreen = $('btn-fullscreen'), btnReturn = $('btn-return');
-  const dlgRules = $('dlg-rules'), dlgLeave = $('dlg-leave');
+  const dlgRules = $('dlg-rules'), dlgLeave = $('dlg-leave'), dlgHistory = $('dlg-history');
   let current = 'menu', mode = 'menu', lastFocus = null;
 
   function show(name) {
@@ -1427,7 +1493,7 @@
         <li><b>Double down</b>: on your first two cards, double your bet, take exactly one more card, then stand. Allowed on any two cards, and also after a split.</li>
         <li><b>Split</b>: if your first two cards have the same value (any two ten-value cards count, such as a King and a Jack), place a second bet equal to the first and play two separate hands. You can have up to ${R.maxHands} hands. Split Aces get one card each, and cannot be hit or split again. A 21 on a split hand pays 1 to 1, not as a blackjack.</li>
         <li><b>Insurance</b>: offered when the house shows an Ace. It costs half your bet and pays 2 to 1 if the house has blackjack. If not, you lose it and the hand goes on.</li>
-        <li>Surrender is not offered at this table.</li>
+        <li><b>Surrender</b>: on your first two cards, before taking any other action, you may surrender and lose only half your bet. Press <b>R</b> or click the Surrender button.</li>
       </ul>
 
       <h3>Payouts</h3>
@@ -1591,6 +1657,25 @@
       case 'broke': return 'You are out of chips.';
     }
     return '';
+  }
+
+  function renderHistory() {
+    const body = $('history-body');
+    if (!game.history || game.history.length === 0) {
+      body.innerHTML = '<p style="color:var(--brass-dim);">No rounds played yet.</p>';
+      return;
+    }
+    const rows = game.history.slice().reverse().map((r, i) => {
+      const sign = r.net >= 0 ? '+' : '';
+      const cls = r.net > 0 ? 'win' : (r.net < 0 ? 'lose' : 'push');
+      const dealer = r.dealerBJ ? ' (house blackjack)' : '';
+      return `<div style="display:flex;justify-content:space-between;padding:6px 4px;border-bottom:1px solid rgba(212,175,90,.25);">
+        <span>Round ${r.round}${dealer}</span>
+        <span class="result ${cls}" style="display:inline-block;padding:2px 8px;margin:0;font-size:0.8rem;">${sign}${fmt(r.net)}</span>
+        <span style="color:var(--brass-dim);font-size:0.75rem;">${fmt(r.bankroll)}</span>
+      </div>`;
+    }).join('');
+    body.innerHTML = rows;
   }
 
   function renderPanels() {
@@ -1768,6 +1853,8 @@
       case 'back': show('menu'); break;
       case 'rules': openDialog(dlgRules); break;
       case 'close-rules': closeDialog(dlgRules); break;
+      case 'history': openDialog(dlgHistory); renderHistory(); break;
+      case 'close-history': closeDialog(dlgHistory); break;
       case 'exit': exitGame(); break;
       case 'return': returnToTable(); break;
       case 'toggle-smoke': settings.smoke = !settings.smoke; saveSettings(); paintToggles(); break;
@@ -1785,6 +1872,7 @@
       case 'stand': if (game.canStand()) act(() => game.stand()); break;
       case 'double': if (game.canDouble()) act(() => game.double()); break;
       case 'split': if (game.canSplit()) act(() => game.split()); break;
+      case 'surrender': if (game.canSurrender()) act(() => game.surrender()); break;
       case 'next': onNext(); break;
       case 'restart': onRestart(); break;
     }
@@ -1805,6 +1893,7 @@
     else if (k === 's' && game.canStand()) act(() => game.stand());
     else if (k === 'd' && game.canDouble()) act(() => game.double());
     else if (k === 'p' && game.canSplit()) act(() => game.split());
+    else if (k === 'r' && game.canSurrender()) act(() => game.surrender());
   });
 
   if (!document.fullscreenEnabled) btnFullscreen.hidden = true;
@@ -1816,6 +1905,11 @@
   new ResizeObserver(resize).observe(stage);
   resize();
   requestAnimationFrame(frame);
+
+  // PWA: register service worker for offline play
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
 })();
 
 </script>
