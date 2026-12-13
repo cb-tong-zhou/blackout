@@ -1157,6 +1157,7 @@ async function loadSupabase() {
     if (code.length !== 4) { setBar('err', 'Room codes are 4 characters.'); return; }
     btnJoin.disabled = true;
     myId = Math.random().toString(36).slice(2, 8);
+    myRoom = code;
     const { data, error } = await client.from('rooms').select('state').eq('code', code).maybeSingle();
     btnJoin.disabled = false;
     if (error || !data) { setBar('err', 'No table with that code.'); return; }
