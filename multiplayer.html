@@ -1,0 +1,390 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blackout Multiplayer — Firebase</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: system-ui, -apple-system, sans-serif; background: #0b0c10; color: #e8e8e8; height: 100vh; display: flex; flex-direction: column; }
+  .container { max-width: 700px; margin: auto; padding: 20px; width: 100%; }
+  h1 { text-align: center; margin: 16px 0; color: #f0d696; letter-spacing: 0.2em; }
+  .card { background: #1a1c24; border: 1px solid #333; border-radius: 12px; padding: 20px; margin: 12px 0; }
+  .row { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
+  input, select, button { padding: 10px 14px; border-radius: 6px; border: 1px solid #444; background: #242631; color: #fff; font-size: 14px; }
+  button.primary { background: #d4af5a; color: #060403; font-weight: 700; border: none; cursor: pointer; }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin: 16px 0; }
+  .hand { background: #242631; border-radius: 8px; padding: 12px; min-height: 120px; display: flex; flex-direction: column; gap: 8px; }
+  .hand h3 { font-size: 12px; color: #d4af5a; text-transform: uppercase; letter-spacing: 0.1em; }
+  .cards { display: flex; gap: 6px; flex-wrap: wrap; }
+  .card-img { width: 50px; height: 70px; border: 2px solid #d4af5a; border-radius: 6px; background: #6a1318; display: flex; align-items: center; justify-content: center; font-size: 24px; color: #fff; }
+  .card-img.down { background: #2a1f18; color: #888; font-size: 16px; }
+  .status { font-size: 13px; color: #aaa; margin-top: 6px; }
+  .status.win { color: #4ade80; } .status.lose { color: #f87171; } .status.push { color: #fbbf24; }
+  .log { background: #11131c; border-radius: 8px; padding: 12px; height: 140px; overflow-y: auto; font-size: 13px; color: #aaa; border: 1px solid #222; margin-top: 12px; }
+  .log div { margin: 4px 0; padding-bottom: 4px; border-bottom: 1px solid #222; }
+  .room-code { font-family: monospace; letter-spacing: 0.15em; font-size: 18px; font-weight: 700; color: #f0d696; }
+  .small { font-size: 12px; color: #888; margin-top: 6px; }
+  .hidden { display: none !important; }
+  .center { text-align: center; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 4px; background: #333; font-size: 11px; margin-right: 6px; }
+  .me { border-color: #4ade80; } .opponent { border-color: #f87171; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>🃏 Blackout Multiplayer</h1>
+
+  <!-- 房间大厅 -->
+  <div id="lobby" class="card">
+    <h2>房间</h2>
+    <div class="row">
+      <input type="text" id="playerName" placeholder="你的名字" maxlength="12" value="玩家">
+      <button class="primary" id="btnCreate">创建房间</button>
+    </div>
+    <div class="row">
+      <input type="text" id="joinRoom" placeholder="输入房间号">
+      <button class="primary" id="btnJoin">加入房间</button>
+    </div>
+    <div class="small center">房间号是 4 位大写字母/数字，告诉朋友就能一起玩。</div>
+  </div>
+
+  <!-- 游戏界面 -->
+  <div id="game" class="card hidden">
+    <div class="row center" style="justify-content: space-between; align-items: center;">
+      <div>
+        <span class="badge" id="roomIdBadge"></span>
+        <span id="myRole" class="badge"></span>
+      </div>
+      <div>
+        <span id="phaseText" class="badge"></span>
+      </div>
+    </div>
+
+    <div class="grid" id="playersGrid"></div>
+
+    <div class="row center">
+      <div class="hand">
+        <h3>庄家</h3>
+        <div class="cards" id="dealerCards"></div>
+        <div class="status" id="dealerStatus"></div>
+      </div>
+    </div>
+
+    <div id="actionPanel" class="row center hidden">
+      <div style="display:flex; gap:8px; align-items:center;">
+        <label>下注: <input type="number" id="betInput" value="100" min="10" step="10" style="width:80px;"></label>
+        <button class="primary" id="btnBet">下注</button>
+        <button class="primary" id="btnDeal">发牌</button>
+      </div>
+    </div>
+
+    <div id="playerActions" class="row center hidden" style="margin-top:12px;">
+      <button class="primary" id="btnHit">要牌 (H)</button>
+      <button class="primary" id="btnStand">停牌 (S)</button>
+    </div>
+
+    <div class="log" id="log"></div>
+  </div>
+</div>
+
+<!-- Firebase SDK -->
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+  import {
+    getDatabase, ref, onValue, set, push, onChildChanged, remove, get, child
+  } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+
+  // ==================== 你需要填入自己的 Firebase 配置 ====================
+  const firebaseConfig = {
+    apiKey: "YOUR_API_KEY",
+    authDomain: "YOUR_PROJECT.firebaseapp.com",
+    databaseURL: "https://YOUR_PROJECT-default-rtdb.firebaseio.com",
+    projectId: "YOUR_PROJECT",
+    storageBucket: "YOUR_PROJECT.appspot.com",
+    messagingSenderId: "",
+    appId: ""
+  };
+  // ===================================================================
+
+  const app = initializeApp(firebaseConfig);
+  const db = getDatabase(app);
+
+  // DOM
+  const lobby = document.getElementById('lobby');
+  const game = document.getElementById('game');
+  const playerNameInput = document.getElementById('playerName');
+  const btnCreate = document.getElementById('btnCreate');
+  const btnJoin = document.getElementById('btnJoin');
+  const joinRoomInput = document.getElementById('joinRoom');
+
+  const roomIdBadge = document.getElementById('roomIdBadge');
+  const myRoleBadge = document.getElementById('myRole');
+  const phaseText = document.getElementById('phaseText');
+  const playersGrid = document.getElementById('playersGrid');
+  const dealerCards = document.getElementById('dealerCards');
+  const dealerStatus = document.getElementById('dealerStatus');
+  const actionPanel = document.getElementById('actionPanel');
+  const playerActions = document.getElementById('playerActions');
+  const betInput = document.getElementById('betInput');
+  const btnBet = document.getElementById('btnBet');
+  const btnDeal = document.getElementById('btnDeal');
+  const btnHit = document.getElementById('btnHit');
+  const btnStand = document.getElementById('btnStand');
+  const logEl = document.getElementById('log');
+
+  let myId = null;
+  let myRoom = null;
+  let isHost = false;
+  let roomRef = null;
+
+  function log(msg) {
+    const d = document.createElement('div');
+    d.textContent = msg;
+    logEl.appendChild(d);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  function randId() {
+    return Math.random().toString(36).slice(2, 8);
+  }
+
+  // ==================== 房间 ====================
+  btnCreate.addEventListener('click', async () => {
+    const name = playerNameInput.value.trim() || '玩家';
+    const roomId = Math.random().toString(36).slice(2, 6).toUpperCase();
+    myId = randId();
+    myRoom = roomId;
+    isHost = true;
+
+    await set(ref(db, `rooms/${roomId}`), {
+      createdBy: myId,
+      createdAt: Date.now(),
+      phase: 'lobby',
+      deck: createDeck(),
+      dealer: [],
+      players: {
+        [myId]: { name, isHost: true, hand: [], bet: 0, status: 'waiting', score: 0 }
+      }
+    });
+    enterRoom(roomId);
+  });
+
+  btnJoin.addEventListener('click', async () => {
+    const name = playerNameInput.value.trim() || '玩家';
+    const rid = joinRoomInput.value.trim().toUpperCase();
+    if (!rid) return alert('请输入房间号');
+    myId = randId();
+    myRoom = rid;
+    isHost = false;
+
+    const snap = await get(child(ref(db), `rooms/${rid}`));
+    if (!snap.exists()) return alert('房间不存在');
+    const room = snap.val();
+    await set(ref(db, `rooms/${rid}/players/${myId}`), {
+      name, isHost: false, hand: [], bet: 0, status: 'waiting', score: 0
+    });
+    enterRoom(rid);
+  });
+
+  function enterRoom(roomId) {
+    myRoom = roomId;
+    lobby.classList.add('hidden');
+    game.classList.remove('hidden');
+    roomIdBadge.textContent = roomId;
+    myRoleBadge.textContent = isHost ? '房主' : '玩家';
+    myRoleBadge.style.background = isHost ? '#4ade80' : '#f87171';
+    roomRef = ref(db, `rooms/${roomId}`);
+    onValue(roomRef, (snap) => {
+      const data = snap.val();
+      if (!data) return;
+      render(data);
+    });
+  }
+
+  // ==================== 渲染 ====================
+  function render(data) {
+    phaseText.textContent = data.phase.toUpperCase();
+    playersGrid.innerHTML = '';
+
+    for (const [pid, p] of Object.entries(data.players || {})) {
+      const el = document.createElement('div');
+      el.className = 'hand ' + (pid === myId ? 'me' : 'opponent');
+      el.innerHTML = `
+        <h3>${p.name} ${pid === myId ? '(你)' : ''} ${isHost && pid !== myId ? '' : ''}</h3>
+        <div class="cards" id="cards-${pid}"></div>
+        <div class="status" id="status-${pid}">等待中</div>
+      `;
+      playersGrid.appendChild(el);
+
+      const cardBox = el.querySelector('#cards-' + pid);
+      const statusBox = el.querySelector('#status-' + pid);
+
+      if (p.hand && p.hand.length > 0) {
+        cardBox.innerHTML = p.hand.map((c, i) => {
+          const down = (pid !== myId && i === 1 && data.phase !== 'settled') ? ' down' : '';
+          return `<div class="card-img${down}">${down ? '?' : cardFace(c)}</div>`;
+        }).join('');
+      }
+
+      let txt = '';
+      if (p.bet > 0) txt += `下注 ${p.bet}  `;
+      if (p.status) txt += p.status;
+      if (p.score > 0) txt += ` | 点数 ${p.score}`;
+      statusBox.textContent = txt || '等待中';
+      statusBox.className = 'status ' + (p.status === 'win' ? 'win' : p.status === 'lose' ? 'lose' : p.status === 'push' ? 'push' : '');
+    }
+
+    // 庄家
+    dealerCards.innerHTML = (data.dealer || []).map((c, i) => {
+      const down = (i === 1 && data.phase !== 'settled') ? ' down' : '';
+      return `<div class="card-img${down}">${down ? '?' : cardFace(c)}</div>`;
+    }).join('');
+    dealerStatus.textContent = data.phase === 'settled' ? `庄家点数 ${handValue(data.dealer || []).total}` : '';
+
+
+    // 按钮控制
+    const me = data.players?.[myId];
+    const myTurn = data.phase === 'playing' && me && me.status === 'playing';
+
+    actionPanel.classList.add('hidden');
+    playerActions.classList.add('hidden');
+
+    if (data.phase === 'betting') {
+      if (isHost) {
+        actionPanel.classList.remove('hidden');
+        btnDeal.disabled = Object.values(data.players || {}).some(p => p.bet <= 0);
+        btnDeal.textContent = '发牌 (开始局)';
+      } else {
+        if (me && me.bet <= 0) {
+          document.getElementById('actionPanel')?.classList.remove('hidden');
+          // 简化：非房主下注也显示
+        }
+      }
+    }
+
+    if (data.phase === 'playing') {
+      playerActions.classList.toggle('hidden', !myTurn);
+      if (isHost) actionPanel.classList.remove('hidden');
+    }
+
+    if (data.phase === 'settled') {
+      actionPanel.classList.remove('hidden');
+      btnDeal.textContent = '下一局';
+      playerActions.classList.add('hidden');
+    }
+  }
+
+  function cardFace(c) {
+    const suit = { '♠': '♠', '♥': '♥', '♦': '♦', '♣': '♣' }[c.suit] || c.suit;
+    return c.rank + suit;
+  }
+
+  function createDeck() {
+    const ranks = ['A','2','3','4','5','6','7','8','9','10','J','Q','K'];
+    const suits = ['♠','♥','♦','♣'];
+    const d = [];
+    for (const s of suits) for (const r of ranks) d.push({ rank: r, suit: s });
+    return d.sort(() => Math.random() - 0.5);
+  }
+
+  function handValue(cards) {
+    let total = 0, aces = 0;
+    for (const c of cards) {
+      const v = c === 'A' ? 11 : (c === 'J' || c === 'Q' || c === 'K' ? 10 : Number(c));
+      total += v;
+      if (c === 'A') aces++;
+    }
+    while (total > 21 && aces > 0) { total -= 10; aces--; }
+    return { total, bust: total > 21 };
+  }
+
+  // ==================== 操作 ====================
+  btnBet.addEventListener('click', () => {
+    const amt = parseInt(betInput.value) || 0;
+    if (amt <= 0) return;
+    set(ref(db, `rooms/${myRoom}/players/${myId}/bet`), amt);
+    log(`你下注了 ${amt}`);
+  });
+
+  btnDeal.addEventListener('click', async () => {
+    if (!isHost) return;
+    const snap = await get(roomRef);
+    const data = snap.val();
+    const players = Object.entries(data.players || {});
+    if (players.some(([,p]) => p.bet <= 0)) return alert('所有人都要下注才能发牌');
+
+    const deck = createDeck();
+    const hands = {};
+    for (const [pid] of players) hands[pid] = [deck.pop(), deck.pop()];
+    const dealer = [deck.pop(), deck.pop()];
+
+    await set(ref(db, `rooms/${myRoom}`), {
+      ...data,
+      phase: 'playing',
+      deck,
+      dealer,
+      hands,
+      currentTurn: players[0][0]
+    });
+    log('发牌完毕，游戏开始');
+  });
+
+  btnHit.addEventListener('click', async () => {
+    const snap = await get(roomRef);
+    const data = snap.val();
+    const hand = [...(data.hands?.[myId] || [])];
+    hand.push(data.deck.pop());
+    await set(ref(db, `rooms/${myRoom}/hands/${myId}`), hand);
+    await set(ref(db, `rooms/${myRoom}/deck`), data.deck);
+    const v = handValue(hand);
+    if (v.bust || v.total === 21) {
+      await set(ref(db, `rooms/${myRoom}/players/${myId}/status`), v.bust ? 'bust' : 'stand');
+      nextTurn(data);
+    }
+  });
+
+  btnStand.addEventListener('click', async () => {
+    await set(ref(db, `rooms/${myRoom}/players/${myId}/status`), 'stand');
+    const snap = await get(roomRef);
+    nextTurn(snap.val());
+  });
+
+  async function nextTurn(data) {
+    if (!isHost) return;
+    const pids = Object.keys(data.players || {});
+    let idx = pids.indexOf(data.currentTurn || pids[0]);
+    idx++;
+    if (idx >= pids.length) {
+      // 全部结束，庄家发牌
+      await dealerPlay(data);
+      return;
+    }
+    await set(ref(db, `rooms/${myRoom}/currentTurn`), pids[idx]);
+  }
+
+  async function dealerPlay(data) {
+    const dealer = [...(data.dealer || [])];
+    while (handValue(dealer).total < 17) {
+      dealer.push(data.deck.pop());
+    }
+    await set(ref(db, `rooms/${myRoom}/dealer`), dealer);
+    await set(ref(db, `rooms/${myRoom}/phase`), 'settled');
+    await set(ref(db, `rooms/${myRoom}/deck`), data.deck);
+
+    // 结算
+    const dv = handValue(dealer);
+    for (const [pid, p] of Object.entries(data.players || {})) {
+      const hv = handValue(p.hand || []);
+      let result = 'push';
+      if (hv.bust) result = 'lose';
+      else if (dv.bust || hv.total > dv.total) result = 'win';
+      else if (hv.total < dv.total) result = 'lose';
+      await set(ref(db, `rooms/${myRoom}/players/${pid}/status`), result);
+    }
+    log('局结束，查看结果');
+  }
+</script>
+</body>
+</html>
