@@ -1,101 +1,288 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Blackout Multiplayer — Supabase</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Blackout Multiplayer — The Underground Table</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;700&display=swap">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='50' fill='%23060403'/%3E%3Ccircle cx='50' cy='50' r='44' fill='none' stroke='%23d4af5a' stroke-width='4'/%3E%3Cpath d='M50 25 L50 75 M25 50 L75 50' stroke='%23d4af5a' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
 <style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: system-ui, -apple-system, sans-serif; background: #0b0c10; color: #e8e8e8; height: 100vh; display: flex; flex-direction: column; }
-  .container { max-width: 700px; margin: auto; padding: 20px; width: 100%; }
-  h1 { text-align: center; margin: 16px 0; color: #f0d696; letter-spacing: 0.2em; }
-  .card { background: #1a1c24; border: 1px solid #333; border-radius: 12px; padding: 20px; margin: 12px 0; }
-  .row { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
-  input, select, button { padding: 10px 14px; border-radius: 6px; border: 1px solid #444; background: #242631; color: #fff; font-size: 14px; }
-  button.primary { background: #d4af5a; color: #060403; font-weight: 700; border: none; cursor: pointer; }
-  button:disabled { opacity: 0.5; cursor: not-allowed; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin: 16px 0; }
-  .hand { background: #242631; border-radius: 8px; padding: 12px; min-height: 120px; display: flex; flex-direction: column; gap: 8px; }
-  .hand h3 { font-size: 12px; color: #d4af5a; text-transform: uppercase; letter-spacing: 0.1em; }
-  .cards { display: flex; gap: 6px; flex-wrap: wrap; }
-  .card-img { width: 50px; height: 70px; border: 2px solid #d4af5a; border-radius: 6px; background: #6a1318; display: flex; align-items: center; justify-content: center; font-size: 24px; color: #fff; }
-  .card-img.down { background: #2a1f18; color: #888; font-size: 16px; }
-  .status { font-size: 13px; color: #aaa; margin-top: 6px; }
-  .status.win { color: #4ade80; } .status.lose { color: #f87171; } .status.push { color: #fbbf24; }
-  .log { background: #11131c; border-radius: 8px; padding: 12px; height: 140px; overflow-y: auto; font-size: 13px; color: #aaa; border: 1px solid #222; margin-top: 12px; }
-  .log div { margin: 4px 0; padding-bottom: 4px; border-bottom: 1px solid #222; }
-  .room-code { font-family: monospace; letter-spacing: 0.15em; font-size: 18px; font-weight: 700; color: #f0d696; }
-  .small { font-size: 12px; color: #888; margin-top: 6px; }
-  .hidden { display: none !important; }
-  .center { text-align: center; }
-  .badge { display: inline-block; padding: 2px 8px; border-radius: 4px; background: #333; font-size: 11px; margin-right: 6px; }
-  .me { border-color: #4ade80; } .opponent { border-color: #f87171; }
-  .netbar { position: fixed; top: 0; left: 0; right: 0; padding: 6px 12px; font-size: 12px; text-align: center; z-index: 10; }
-  .netbar.ok { background: #14331f; color: #4ade80; }
-  .netbar.err { background: #3a1414; color: #f87171; }
-  .netbar.wait { background: #33301a; color: #fbbf24; }
+  /* ===== Same look as the single-player Blackout ===== */
+  :root {
+    --ink: #060403;
+    --brass: #d4af5a;
+    --brass-dim: #78623a;
+    --brass-bright: #ffe196;
+    --cream: #ece2cc;
+    --title: #f0d696;
+    --oxblood: #96191e;
+    --ember: 255, 170, 70;
+    --display: "Cinzel", "Trajan Pro", Georgia, "Times New Roman", serif;
+    --body: Georgia, "Times New Roman", serif;
+    --cw: clamp(42px, min(17vw, 13.2vh), 96px);
+    color-scheme: dark;
+  }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--ink); color: var(--cream); font-family: var(--body); -webkit-font-smoothing: antialiased; overflow: hidden; }
+  [hidden] { display: none !important; }
+
+  .stage { position: relative; height: 100%; overflow: hidden; background: var(--ink); --flick: 1; }
+  #scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+  .netbar {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 20; padding: 7px 12px; font-size: 12.5px;
+    text-align: center; font-family: Georgia, serif; letter-spacing: 0.06em;
+  }
+  .netbar.ok { background: rgba(14, 40, 20, 0.92); color: #9fd8a8; border-bottom: 1px solid rgba(120,200,140,.35); }
+  .netbar.err { background: rgba(46, 13, 13, 0.94); color: #f0a49c; border-bottom: 1px solid rgba(220,120,110,.4); }
+  .netbar.wait { background: rgba(40, 34, 13, 0.92); color: #e8cf92; border-bottom: 1px solid rgba(212,175,90,.3); }
+  .netbar button {
+    margin-left: 10px; padding: 3px 14px; background: rgba(0,0,0,.35); color: var(--cream);
+    border: 1px solid var(--brass-dim); border-radius: 3px; cursor: pointer; font-family: var(--display); letter-spacing: .12em;
+  }
+
+  /* ---------- welcome screen ---------- */
+  .ui {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column; align-items: center;
+    padding-block: clamp(20px, 9vh, 120px) 16px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    overflow-y: auto;
+  }
+  .screen { display: flex; flex-direction: column; align-items: center; width: 100%; max-width: 480px; min-width: 0; gap: clamp(8px, 1.8vh, 16px); text-align: center; }
+  .title {
+    margin: 0; font-family: var(--display); font-weight: 700;
+    font-size: clamp(2.4rem, min(13vw, 13vh), 6.5rem);
+    line-height: 1.05; letter-spacing: 0.16em; text-indent: 0.16em; text-transform: uppercase;
+    color: var(--title);
+    text-shadow: 0 0 24px rgba(var(--ember), calc(0.55 * var(--flick))), 0 0 64px rgba(var(--ember), calc(0.28 * var(--flick))), 0 2px 0 rgba(0,0,0,0.65);
+  }
+  .subtitle {
+    margin: 0; font-family: var(--display); font-size: clamp(0.62rem, min(1.6vh + 0.35rem, 3.6vw), 1.05rem);
+    --ls: clamp(0.14em, 0.02em + 1.7vw, 0.42em);
+    letter-spacing: var(--ls); text-indent: var(--ls); text-transform: uppercase; color: var(--brass);
+  }
+  .rule { width: min(380px, 80%); height: 1px; background: linear-gradient(90deg, transparent, var(--brass-dim), transparent); }
+  .note { margin: 0; max-width: 34ch; font-style: italic; font-size: clamp(1rem, 2.4vh, 1.2rem); line-height: 1.5; color: var(--cream); text-shadow: 0 1px 8px rgba(0,0,0,0.9); }
+
+  .menu { display: flex; flex-direction: column; gap: clamp(9px, 2.1vh, 16px); width: min(360px, 100%); margin-top: clamp(8px, 2.2vh, 24px); }
+  .btn {
+    display: flex; align-items: center; justify-content: center; gap: 1rem;
+    box-sizing: border-box; width: 100%; min-width: 0;
+    padding: clamp(11px, 2.1vh, 18px) 22px;
+    font-family: var(--display); font-weight: 700; font-size: clamp(0.85rem, 1.5vh + 0.35rem, 1.1rem);
+    letter-spacing: 0.26em; text-indent: 0.26em; text-transform: uppercase;
+    color: var(--brass); background: rgba(12, 9, 7, 0.78); border: 1px solid var(--brass-dim); border-radius: 3px;
+    cursor: pointer; -webkit-tap-highlight-color: transparent;
+    transition: color 0.25s, border-color 0.25s, background 0.25s, box-shadow 0.25s;
+  }
+  .btn:hover, .btn:focus-visible { color: var(--cream); border-color: var(--brass-bright); background: rgba(34, 22, 13, 0.88); box-shadow: 0 0 28px rgba(var(--ember), 0.24), inset 0 0 18px rgba(var(--ember), 0.09); }
+  .btn:focus-visible { outline: 2px solid var(--brass-bright); outline-offset: 4px; }
+  .btn:active { transform: translateY(1px); }
+  .btn:disabled, .btn:disabled:hover { opacity: 0.38; cursor: not-allowed; transform: none; color: var(--brass-dim); border-color: var(--brass-dim); background: rgba(12,9,7,0.78); box-shadow: none; }
+  .btn.primary { color: var(--title); border-color: var(--brass); background: rgba(64, 44, 16, 0.86); }
+  .btn.small { width: auto; padding: 9px 14px; font-size: 0.72rem; letter-spacing: 0.2em; text-indent: 0.2em; }
+
+  .namebox {
+    width: 100%; box-sizing: border-box; padding: clamp(11px, 2vh, 16px) 18px;
+    background: rgba(12, 9, 7, 0.78); border: 1px solid var(--brass-dim); border-radius: 3px;
+    color: var(--cream); font-family: var(--body); font-size: 1.05rem; text-align: center; letter-spacing: 0.08em;
+  }
+  .namebox:focus { outline: 2px solid var(--brass-bright); outline-offset: 2px; }
+  .codebox { font-family: var(--display); letter-spacing: 0.4em; text-transform: uppercase; }
+
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); filter: blur(3px); } to { opacity: 1; transform: none; filter: none; } }
+  @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+  @media (prefers-reduced-motion: no-preference) { .reveal { animation: rise 0.8s ease backwards; animation-delay: var(--d, 0s); } }
+
+  /* ---------- the table ---------- */
+  .table-ui {
+    position: absolute; inset: 0; display: grid;
+    grid-template-rows: auto minmax(0, 1.2fr) auto auto minmax(0, 1.5fr) auto;
+    gap: 2px; padding-block: 10px 12px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    animation: fadeIn 0.9s ease;
+  }
+  .hud { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
+  .hud-left { display: flex; gap: 8px; align-items: center; }
+  .roomtag {
+    font-family: var(--display); font-weight: 700; font-size: 0.95rem; letter-spacing: 0.3em; text-indent: 0.1em;
+    color: var(--title); text-shadow: 0 0 14px rgba(var(--ember), 0.4);
+    padding: 6px 14px; border: 1px solid var(--brass-dim); border-radius: 3px; background: rgba(12,9,7,0.7);
+  }
+  .shoe { display: flex; align-items: center; gap: 10px; font-family: var(--display); font-size: 0.7rem; letter-spacing: 0.18em; text-transform: uppercase; color: var(--brass); }
+  .shoe b { color: var(--cream); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .shoe-bar { position: relative; display: block; width: clamp(70px, 14vw, 150px); height: 6px; border: 1px solid var(--brass-dim); border-radius: 3px; background: rgba(0,0,0,0.55); }
+  .shoe-bar i { position: absolute; inset: 0 auto 0 0; width: 100%; border-radius: 2px; background: linear-gradient(90deg, var(--brass-dim), var(--brass)); transition: width 0.7s ease; }
+  .bank { display: flex; flex-direction: column; align-items: flex-end; font-family: var(--display); line-height: 1.1; }
+  .bank span { font-size: 0.6rem; letter-spacing: 0.3em; text-transform: uppercase; color: var(--brass); }
+  .bank b { font-size: clamp(1.05rem, 3vh, 1.45rem); letter-spacing: 0.06em; color: var(--title); text-shadow: 0 0 14px rgba(var(--ember), calc(0.4 * var(--flick))); font-variant-numeric: tabular-nums; }
+
+  .zone { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 0; min-width: 0; }
+  .zone-head { display: flex; align-items: center; gap: 12px; min-height: 1.8em; font-family: var(--display); font-size: 0.76rem; letter-spacing: 0.34em; text-transform: uppercase; color: var(--brass); text-shadow: 0 1px 6px rgba(0,0,0,0.9); }
+  .pill {
+    display: inline-block; min-width: 2.2em; box-sizing: border-box; padding: 3px 11px;
+    border: 1px solid var(--brass-dim); border-radius: 99px; background: rgba(10, 7, 5, 0.82);
+    color: var(--cream); font-family: var(--display); font-weight: 700; font-size: 0.78rem; letter-spacing: 0.08em; text-indent: 0;
+    text-align: center; font-variant-numeric: tabular-nums; text-transform: none; white-space: nowrap;
+  }
+  .pill.bust { color: #eaa19a; border-color: #8c3a35; }
+  .pill.bj { color: var(--brass-bright); border-color: var(--brass-bright); box-shadow: 0 0 12px rgba(var(--ember), 0.35); }
+  .pill.bet { color: var(--brass); }
+
+  .cards { display: flex; justify-content: center; align-items: flex-start; min-height: calc(var(--cw) * 1.4); }
+  .card { position: relative; flex: 0 0 auto; width: var(--cw); height: calc(var(--cw) * 1.4); perspective: 700px; }
+  .card + .card { margin-left: calc(var(--cw) * -0.4); }
+  .cards.many .card + .card { margin-left: calc(var(--cw) * -0.58); }
+  .card .inner { position: absolute; inset: 0; transform-style: preserve-3d; transition: transform 0.55s cubic-bezier(0.3, 0.7, 0.2, 1); }
+  .card.down .inner { transform: rotateY(180deg); }
+  .card .face, .card .back { position: absolute; inset: 0; border-radius: calc(var(--cw) * 0.09); backface-visibility: hidden; -webkit-backface-visibility: hidden; box-shadow: 0 8px 16px rgba(0,0,0,0.6); }
+  .card .face { background: linear-gradient(160deg, #f1e9d4, #ddd1b4); color: #19161a; border: 1px solid #5a4632; font-family: Georgia, serif; }
+  .card.red .face { color: var(--oxblood); }
+  .card .corner { position: absolute; top: calc(var(--cw) * 0.05); left: calc(var(--cw) * 0.07); display: flex; flex-direction: column; align-items: center; line-height: 1; font-size: calc(var(--cw) * 0.25); }
+  .card .corner b { font-weight: 700; }
+  .card .corner i { font-style: normal; font-size: 0.78em; font-family: "Segoe UI Symbol", "Apple Symbols", "Noto Sans Symbols 2", Georgia, serif; }
+  .card .corner.br { top: auto; left: auto; bottom: calc(var(--cw) * 0.05); right: calc(var(--cw) * 0.07); transform: rotate(180deg); }
+  .card .pip { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: calc(var(--cw) * 0.6); font-family: "Segoe UI Symbol", "Apple Symbols", "Noto Sans Symbols 2", Georgia, serif; }
+  .card .back { transform: rotateY(180deg); background: repeating-linear-gradient(45deg, #6a1318 0 5px, #470b0f 5px 10px); border: 1px solid #a98a45; }
+  .card .back::after { content: ""; position: absolute; inset: calc(var(--cw) * 0.07); border: 1px solid rgba(212,175,90,0.6); border-radius: calc(var(--cw) * 0.05); }
+  @keyframes dealIn { from { opacity: 0; transform: translate(min(28vw, 320px), -24vh) rotate(18deg) scale(0.7); } to { opacity: 1; transform: none; } }
+  @media (prefers-reduced-motion: no-preference) { .card.enter { animation: dealIn 0.5s cubic-bezier(0.2, 0.8, 0.25, 1) backwards; animation-delay: var(--d, 0s); } }
+
+  .hands { --cw: clamp(44px, min(12.5vw, 12.8vh), 92px); display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; gap: 10px clamp(12px, 2.5vw, 28px); min-width: 0; max-width: 100%; }
+  .hand { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px 10px 8px; border: 1px solid transparent; border-radius: 8px; transition: border-color 0.3s, background 0.3s, box-shadow 0.3s; }
+  .hand.active { border-color: var(--brass-dim); background: rgba(10, 7, 5, 0.38); box-shadow: 0 0 22px rgba(var(--ember), 0.2); }
+  .hand.me { border-color: rgba(212, 175, 90, 0.35); }
+  .hand.out { opacity: 0.45; }
+  .hand-name { font-family: var(--display); font-size: 0.72rem; letter-spacing: 0.18em; text-transform: uppercase; color: var(--brass); text-shadow: 0 1px 6px rgba(0,0,0,0.9); }
+  .hand-meta { display: flex; gap: 8px; align-items: center; justify-content: center; flex-wrap: wrap; }
+  .result { font-family: var(--display); font-weight: 700; font-size: 0.74rem; letter-spacing: 0.18em; text-transform: uppercase; padding: 3px 10px; border: 1px solid; border-radius: 3px; text-align: center; }
+  .result.win { color: #cfe8a1; border-color: #7a9a52; background: rgba(36, 56, 18, 0.62); }
+  .result.blackjack { color: var(--brass-bright); border-color: var(--brass-bright); background: rgba(70, 50, 10, 0.66); }
+  .result.lose, .result.bust { color: #eaa19a; border-color: #8c3a35; background: rgba(60, 15, 12, 0.6); }
+  .result.push { color: var(--cream); border-color: var(--brass-dim); background: rgba(20, 15, 10, 0.65); }
+  .result.playing { color: #e8cf92; border-color: var(--brass-dim); background: rgba(40, 34, 13, 0.55); }
+
+  .felt-print { margin: 0; padding-inline: 8px; text-align: center; font-family: var(--display); font-size: clamp(0.52rem, 1.1vh + 0.2rem, 0.74rem); letter-spacing: 0.3em; text-indent: 0.3em; text-transform: uppercase; line-height: 1.9; color: rgba(212, 175, 90, 0.6); }
+  .felt-print span { display: block; }
+  .banner { min-height: 2.3em; display: flex; align-items: center; justify-content: center; text-align: center; padding: 2px 8px; font-style: italic; font-size: clamp(0.95rem, 2.5vh, 1.28rem); line-height: 1.35; color: var(--cream); text-shadow: 0 1px 10px rgba(0,0,0,0.95), 0 0 18px rgba(0,0,0,0.8); }
+  .banner strong { font-style: normal; font-family: var(--display); letter-spacing: 0.1em; color: var(--title); }
+
+  .controls { display: flex; justify-content: center; align-items: center; min-height: 64px; }
+  .panel { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px 12px; width: 100%; }
+  .panel .btn { width: auto; min-width: min(116px, 40vw); padding-inline: 18px; }
+  .panel .btn.small { min-width: 0; }
+  .chips { display: flex; gap: 10px; align-items: center; }
+  .chipbtn {
+    width: clamp(46px, 7.4vh, 60px); aspect-ratio: 1; padding: 0; border-radius: 50%; cursor: pointer;
+    border: 2px dashed rgba(255, 255, 255, 0.85); background: var(--chip); color: #fff;
+    font-family: var(--display); font-weight: 700; font-size: 0.8rem; display: grid; place-items: center;
+    box-shadow: 0 4px 10px rgba(0,0,0,0.6), inset 0 0 0 4px var(--chip), inset 0 0 0 5px rgba(0,0,0,0.35);
+    transition: transform 0.15s, filter 0.2s; -webkit-tap-highlight-color: transparent;
+  }
+  .chipbtn:hover:not(:disabled) { transform: translateY(-3px); }
+  .chipbtn:focus-visible { outline: 2px solid var(--brass-bright); outline-offset: 3px; }
+  .chipbtn:disabled { filter: grayscale(0.8) brightness(0.5); cursor: not-allowed; }
+  .chip5 { --chip: #96191e; } .chip25 { --chip: #1f6b46; } .chip100 { --chip: #2a2a31; } .chip500 { --chip: #a9832f; }
+  .betline { font-family: var(--display); font-size: 0.8rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--brass); text-align: center; line-height: 1.5; }
+  .betline b { color: var(--title); font-size: 1.1em; font-variant-numeric: tabular-nums; }
+  .panel-text { margin: 0; width: 100%; text-align: center; font-style: italic; color: var(--cream); text-shadow: 0 1px 8px rgba(0,0,0,0.9); }
+  @media (max-height: 640px) { .felt-print { display: none; } .zone-head { font-size: 0.68rem; } }
+  @media (max-width: 560px) {
+    .shoe { order: 3; width: 100%; justify-content: center; }
+    .felt-print { display: none; }
+    .panel .btn { min-width: 0; padding: 12px 10px; font-size: 0.8rem; letter-spacing: 0.14em; text-indent: 0.14em; }
+    #panel-play { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    #panel-play .btn { width: 100%; }
+  }
 </style>
 </head>
 <body>
-<div class="netbar wait" id="netbar">正在连接 Supabase…</div>
-<div class="container" style="padding-top:36px;">
-  <h1>🃏 Blackout Multiplayer</h1>
+<div class="stage" id="stage">
+  <canvas id="scene" aria-hidden="true"></canvas>
 
-  <!-- 房间大厅 -->
-  <div id="lobby" class="card">
-    <h2>房间</h2>
-    <div class="row">
-      <input type="text" id="playerName" placeholder="你的名字" maxlength="12" value="玩家">
-      <button class="primary" id="btnCreate" disabled>创建房间</button>
-    </div>
-    <div class="row">
-      <input type="text" id="joinRoom" placeholder="输入房间号">
-      <button class="primary" id="btnJoin" disabled>加入房间</button>
-    </div>
-    <div class="small center">房间号是 4 位大写字母/数字，告诉朋友就能一起玩。</div>
-  </div>
+  <div class="netbar wait" id="netbar">Connecting to the house…</div>
 
-  <!-- 游戏界面 -->
-  <div id="game" class="card hidden">
-    <div class="row center" style="justify-content: space-between; align-items: center;">
-      <div>
-        <span class="badge" id="roomIdBadge"></span>
-        <span id="myRole" class="badge"></span>
+  <!-- ===== Lobby ===== -->
+  <main class="ui" id="menu-ui">
+    <section class="screen" id="screen-menu" aria-labelledby="game-title">
+      <h1 class="title reveal" id="game-title">Blackout</h1>
+      <p class="subtitle reveal" style="--d:.15s">The Underground Table · Multiplayer</p>
+      <div class="rule reveal" style="--d:.25s"></div>
+      <p class="note reveal" style="--d:.32s">Take a seat with friends. Same room code, one house, no mercy.</p>
+      <nav class="menu" aria-label="Main menu">
+        <input class="namebox reveal" style="--d:.4s" type="text" id="playerName" maxlength="14" placeholder="Your name at the table" autocomplete="off">
+        <button class="btn primary reveal" style="--d:.48s" type="button" id="btnCreate" disabled>Create a table</button>
+        <div class="reveal" style="--d:.56s; display:flex; gap:8px; width:100%;">
+          <input class="namebox codebox" type="text" id="joinRoom" maxlength="4" placeholder="CODE" autocomplete="off" style="flex:1; min-width:0;">
+          <button class="btn reveal" style="--d:.6s" type="button" id="btnJoin" disabled style="width:auto;">Join</button>
+        </div>
+      </nav>
+    </section>
+  </main>
+
+  <!-- ===== The table ===== -->
+  <div class="table-ui" id="table-ui" hidden>
+    <header class="hud">
+      <div class="hud-left">
+        <span class="roomtag" id="roomtag">····</span>
+        <button class="btn small" type="button" id="btn-leave">Leave</button>
       </div>
-      <div>
-        <span id="phaseText" class="badge"></span>
+      <div class="shoe" aria-label="Cards left">
+        <span>Cards <b id="shoe-count">52</b></span>
+        <span class="shoe-bar"><i id="shoe-fill"></i></span>
       </div>
-    </div>
+      <div class="bank"><span>Chips</span><b id="bank">$1,000</b></div>
+    </header>
 
-    <div class="grid" id="playersGrid"></div>
+    <section class="zone" aria-label="The house">
+      <div class="zone-head"><span>The House</span><span class="pill" id="dealer-total" hidden></span></div>
+      <div class="cards" id="dealer-cards"></div>
+    </section>
 
-    <div class="row center">
-      <div class="hand">
-        <h3>庄家</h3>
-        <div class="cards" id="dealerCards"></div>
-        <div class="status" id="dealerStatus"></div>
+    <p class="felt-print" aria-hidden="true"><span>Blackjack pays 3 to 2</span><span>Dealer stands on all 17s</span></p>
+
+    <div class="banner" id="banner" role="status" aria-live="polite"></div>
+
+    <section class="zone" aria-label="Players">
+      <div class="zone-head"><span>The Table</span></div>
+      <div class="hands" id="hands"></div>
+    </section>
+
+    <footer class="controls" id="controls">
+      <div class="panel" id="panel-bet" hidden>
+        <div class="chips" role="group" aria-label="Add chips to your bet">
+          <button class="chipbtn chip5" type="button" data-action="chip" data-amount="5" aria-label="Add $5">$5</button>
+          <button class="chipbtn chip25" type="button" data-action="chip" data-amount="25" aria-label="Add $25">$25</button>
+          <button class="chipbtn chip100" type="button" data-action="chip" data-amount="100" aria-label="Add $100">$100</button>
+          <button class="chipbtn chip500" type="button" data-action="chip" data-amount="500" aria-label="Add $500">$500</button>
+        </div>
+        <div class="betline">Bet <b id="bet-amount">$0</b></div>
+        <button class="btn small" type="button" id="btn-clear" data-action="clear-bet">Clear</button>
+        <button class="btn primary" type="button" id="btn-deal" data-action="deal">Deal</button>
       </div>
-    </div>
 
-    <div id="actionPanel" class="row center hidden">
-      <div style="display:flex; gap:8px; align-items:center;">
-        <label>下注: <input type="number" id="betInput" value="100" min="10" step="10" style="width:80px;"></label>
-        <button class="primary" id="btnBet">下注</button>
-        <button class="primary" id="btnDeal">发牌</button>
+      <div class="panel" id="panel-play" hidden>
+        <button class="btn" type="button" id="btn-hit" data-action="hit">Hit<span class="key" style="opacity:.5;font-size:.7em;margin-left:.7em;">H</span></button>
+        <button class="btn" type="button" id="btn-stand" data-action="stand">Stand<span class="key" style="opacity:.5;font-size:.7em;margin-left:.7em;">S</span></button>
       </div>
-    </div>
 
-    <div id="playerActions" class="row center hidden" style="margin-top:12px;">
-      <button class="primary" id="btnHit">要牌 (H)</button>
-      <button class="primary" id="btnStand">停牌 (S)</button>
-    </div>
+      <div class="panel" id="panel-next" hidden>
+        <button class="btn primary" type="button" id="btn-next" data-action="next">Next round</button>
+      </div>
 
-    <div class="log" id="log"></div>
+      <div class="panel" id="panel-broke" hidden>
+        <p class="panel-text">You are out of chips.</p>
+        <button class="btn primary" type="button" id="btn-restart" data-action="restart">Start over with $1,000</button>
+      </div>
+    </footer>
   </div>
 </div>
 
 <script>
-/* ---------- 多 CDN 加载器：jsdelivr 打不开就自动换源 ---------- */
+/* ---------- multi-CDN loader (China-friendly) ---------- */
 function loadScript(src, timeoutMs) {
   return new Promise((resolve, reject) => {
     const s = document.createElement('script');
@@ -109,127 +296,453 @@ function loadScript(src, timeoutMs) {
 const SUPABASE_CDNS = [
   'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js',
   'https://unpkg.com/@supabase/supabase-js@2/dist/umd/supabase.js',
-  'https://registry.npmmirror.com/@supabase/supabase-js/latest/files/dist/umd/supabase.js',
-  'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js'
+  'https://registry.npmmirror.com/@supabase/supabase-js/latest/files/dist/umd/supabase.js'
 ];
 async function loadSupabase() {
-  const bar = document.getElementById('netbar');
   for (const src of SUPABASE_CDNS) {
-    bar.textContent = '正在连接 Supabase…（' + new URL(src).host + '）';
     try {
       await loadScript(src, 8000);
       if (window.supabase && window.supabase.createClient) return true;
-    } catch (e) { /* 换下一个源 */ }
+    } catch (e) { /* try next */ }
   }
   return false;
 }
 </script>
-<!-- 本地密钥配置（secrets.js 已在 .gitignore 中，不会被提交；不存在时用内置 key） -->
-<script src="secrets.js" onerror="/* 本地文件，线上不存在属正常 */"></script>
+<script src="secrets.js" onerror="/* local only; absent on Pages */"></script>
 <script>
-/* ---------- 配置 ---------- */
-const SUPABASE_URL = window.SUPABASE_CONFIG?.SUPABASE_URL || 'https://gtshzvtrwptlnomppdtb.supabase.co';
-const SUPABASE_ANON_KEY = window.SUPABASE_CONFIG?.SUPABASE_ANON_KEY || 'sb_publishable_b5XhIrJnTw-A3MVYT8ReaQ_nPF5_JDX';
+(() => {
+  'use strict';
 
-/* ---------- 游戏全部逻辑放在 init() 里，库加载成功后才绑定 ---------- */
-async function init() {
-  const bar = document.getElementById('netbar');
-  // DOM 引用全部提前声明（避免 TDZ）
-  const lobby = document.getElementById('lobby');
-  const game = document.getElementById('game');
-  const playerNameInput = document.getElementById('playerName');
-  const btnCreate = document.getElementById('btnCreate');
-  const btnJoin = document.getElementById('btnJoin');
-  const joinRoomInput = document.getElementById('joinRoom');
-  const roomIdBadge = document.getElementById('roomIdBadge');
-  const myRoleBadge = document.getElementById('myRole');
-  const phaseText = document.getElementById('phaseText');
-  const playersGrid = document.getElementById('playersGrid');
-  const dealerCards = document.getElementById('dealerCards');
-  const dealerStatus = document.getElementById('dealerStatus');
-  const actionPanel = document.getElementById('actionPanel');
-  const playerActions = document.getElementById('playerActions');
-  const betInput = document.getElementById('betInput');
-  const btnBet = document.getElementById('btnBet');
-  const btnDeal = document.getElementById('btnDeal');
-  const btnHit = document.getElementById('btnHit');
-  const btnStand = document.getElementById('btnStand');
-  const logEl = document.getElementById('log');
+  /* =================== config =================== */
+  const SUPABASE_URL = window.SUPABASE_CONFIG?.SUPABASE_URL || 'https://gtshzvtrwptlnomppdtb.supabase.co';
+  const SUPABASE_ANON_KEY = window.SUPABASE_CONFIG?.SUPABASE_ANON_KEY || 'sb_publishable_b5XhIrJnTw-A3MVYT8ReaQ_nPF5_JDX';
+  const START_BANKROLL = 1000;
+  const MIN_CHIP = 5;
 
-  const ok = await loadSupabase();
-  if (!ok) {
-    bar.className = 'netbar err';
-    bar.textContent = '❌ Supabase 库加载失败（所有 CDN 都不可达）。请检查网络或换一个网络环境刷新重试。';
-    return;
+  /* =================== helpers =================== */
+  const $ = (id) => document.getElementById(id);
+  const clamp = (v, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const sleep = (ms) => new Promise(r => setTimeout(r, reduceMotion ? Math.min(ms, 60) : ms));
+  const fmt = (n) => '$' + Math.round(n).toLocaleString('en-US');
+  const esc = (s) => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const settings = { smoke: true, flicker: !reduceMotion };
+
+  function seeded(seed) {
+    return () => {
+      seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
   }
-  let client;
-  try {
-    client = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-    // 用真实请求验证连通性，自动重试 3 次
-    let probeErr = null;
-    for (let i = 0; i < 3; i++) {
-      const probe = await client.from('rooms').select('code').limit(1);
-      if (!probe.error) { probeErr = null; break; }
-      probeErr = probe.error.message;
-      await sleep(800);
+  function makeCanvas(w, h, scale) {
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w * scale));
+    c.height = Math.max(1, Math.round(h * scale));
+    const g = c.getContext('2d');
+    g.scale(scale, scale);
+    return [c, g];
+  }
+  function roundRectPath(g, x, y, w, h, r) {
+    g.beginPath();
+    g.moveTo(x + r, y);
+    g.arcTo(x + w, y, x + w, y + h, r);
+    g.arcTo(x + w, y + h, x, y + h, r);
+    g.arcTo(x, y + h, x, y, r);
+    g.arcTo(x, y, x + w, y, r);
+    g.closePath();
+  }
+  function ellipsePath(g, cx, cy, rx, ry) {
+    g.beginPath();
+    g.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+  }
+  function smooth(a, b, x) { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); }
+  function handValue(cards) {
+    let total = 0, aces = 0;
+    for (const c of cards) {
+      total += (c.rank === 'A') ? 11 : (['J','Q','K'].includes(c.rank) ? 10 : Number(c.rank));
+      if (c.rank === 'A') aces++;
     }
-    if (probeErr) throw new Error('数据库探测失败：' + probeErr);
-    bar.className = 'netbar ok';
-    bar.textContent = '✓ 已连接 Supabase（v6）';
-    setTimeout(() => bar.classList.add('hidden'), 4000);
-    // 连接成功后启用大厅按钮
-    btnCreate.disabled = false;
-    btnJoin.disabled = false;
-  } catch (e) {
-    bar.className = 'netbar err';
-    const msg = (e && e.message) || String(e);
-    const hint = msg.includes('Failed to fetch') || msg.includes('NetworkError')
-      ? '（网络请求被拦截：请关掉广告拦截插件，或换网络/热点后点重试；也可能是浏览器缓存了旧页面，请 Cmd+Shift+R 强制刷新）'
-      : '';
-    bar.innerHTML = '❌ 连接 Supabase 失败：' + msg.replace(/</g,'&lt;') + hint +
-      ' <button id="btn-retry" style="margin-left:8px;padding:2px 10px;">重试</button>';
-    document.getElementById('btn-retry').addEventListener('click', () => location.reload());
-    return;
+    while (total > 21 && aces > 0) { total -= 10; aces--; }
+    return { total, soft: aces > 0 && total <= 21, bust: total > 21 };
   }
-
-  let myId = null;
-  let myRoom = null;
-  let isHost = false;
-  let channel = null;
-
-  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-
-  function log(msg) {
-    const d = document.createElement('div');
-    d.textContent = msg;
-    logEl.appendChild(d);
-    logEl.scrollTop = logEl.scrollHeight;
-  }
-
-  function randId() { return Math.random().toString(36).slice(2, 8); }
-
+  const isTwoCard21 = (cards) => cards.length === 2 && handValue(cards).total === 21;
   function createDeck() {
     const ranks = ['A','2','3','4','5','6','7','8','9','10','J','Q','K'];
     const suits = ['♠','♥','♦','♣'];
     const d = [];
     for (const s of suits) for (const r of ranks) d.push({ rank: r, suit: s });
-    return d.sort(() => Math.random() - 0.5);
+    for (let i = d.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [d[i], d[j]] = [d[j], d[i]]; }
+    return d;
   }
 
-  function handValue(cards) {
-    let total = 0, aces = 0;
-    for (const c of cards) {
-      const v = c === 'A' ? 11 : (c === 'J' || c === 'Q' || c === 'K' ? 10 : Number(c));
-      total += v;
-      if (c === 'A') aces++;
+  /* =================== the room (canvas) =================== */
+  const stage = $('stage');
+  const cv = $('scene');
+  const ctx = cv.getContext('2d');
+  let W = 0, H = 0, DPR = 1, U = 1, SU = 1;
+  let rooms = null, lights = null;
+  let sceneMode = 'menu', blend = 0;
+
+  function drawWall(g, rnd) {
+    const grad = g.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, '#1a1410'); grad.addColorStop(1, '#2a1f18');
+    g.fillStyle = grad; g.fillRect(0, 0, W, H);
+    const bu = Math.max(U, 0.6), bw = 120 * bu, bh = 40 * bu;
+    for (let r = 0; r * bh < H; r++) {
+      const off = (r % 2) * bw / 2;
+      for (let x = -bw + off; x < W + bw; x += bw) {
+        g.fillStyle = `rgba(255,228,200,${0.015 + rnd() * 0.07})`;
+        roundRectPath(g, x + 3, r * bh + 3, bw - 6, bh - 6, 3 * bu);
+        g.fill();
+      }
     }
-    while (total > 21 && aces > 0) { total -= 10; aces--; }
-    return { total, bust: total > 21 };
+  }
+  function drawLamp(g) {
+    const cx = W / 2;
+    g.strokeStyle = '#0a0807'; g.lineWidth = 3 * U;
+    g.beginPath(); g.moveTo(cx, 0); g.lineTo(cx, 28 * U); g.stroke();
+    g.fillStyle = '#0e0b09';
+    g.beginPath();
+    g.moveTo(cx - 46 * U, 52 * U); g.lineTo(cx + 46 * U, 52 * U);
+    g.lineTo(cx + 14 * U, 24 * U); g.lineTo(cx - 14 * U, 24 * U);
+    g.closePath(); g.fill();
+  }
+  function drawCard(g, x, y, angle, rank, suit) {
+    g.save();
+    g.translate(x, y);
+    g.rotate(angle * Math.PI / 180);
+    roundRectPath(g, -55 * U, -77 * U, 110 * U, 154 * U, 9 * U);
+    g.fillStyle = '#e8e0cc'; g.fill();
+    g.lineWidth = 2 * U; g.strokeStyle = '#5a4632'; g.stroke();
+    g.fillStyle = suit === '♥' ? '#96191e' : '#19161a';
+    g.textBaseline = 'top'; g.textAlign = 'left';
+    g.font = `700 ${34 * U}px Georgia, serif`;
+    g.fillText(rank, -45 * U, -72 * U);
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.font = `${58 * U}px "Segoe UI Symbol", "Apple Symbols", "Noto Sans Symbols 2", Georgia, serif`;
+    g.fillText(suit, 0, 14 * U);
+    g.restore();
+  }
+  function drawChips(g, x, y, count, top, side) {
+    for (let i = 0; i < count; i++) {
+      const cy = y - i * 9 * U;
+      ellipsePath(g, x, cy + 5 * U, 34 * U, 12 * U); g.fillStyle = side; g.fill();
+      ellipsePath(g, x, cy - 1 * U, 34 * U, 12 * U); g.fillStyle = top; g.fill();
+      g.lineWidth = 2 * U; g.strokeStyle = '#ebe1cd'; g.stroke();
+      ellipsePath(g, x, cy - 1 * U, 20 * U, 7 * U);
+      g.lineWidth = 1.5 * U; g.strokeStyle = 'rgba(235,225,205,.55)'; g.stroke();
+    }
+  }
+  function buildMenuRoom() {
+    const [c, g] = makeCanvas(W, H, DPR);
+    const cx = W / 2;
+    drawWall(g, seeded(7));
+    const top = H * 0.75;
+    let grad = g.createLinearGradient(0, top, 0, H);
+    grad.addColorStop(0, '#3b2616'); grad.addColorStop(1, '#1e120b');
+    g.fillStyle = grad; g.fillRect(0, top, W, H - top);
+    g.fillStyle = 'rgba(255,200,120,.16)'; g.fillRect(0, top, W, 2);
+    const fy = H * 0.889, rx = 510 * U, ry = 95 * U;
+    ellipsePath(g, cx, fy, rx + 18 * U, ry + 12 * U); g.fillStyle = '#3a2617'; g.fill();
+    grad = g.createRadialGradient(cx, fy - ry * 0.2, 10, cx, fy, rx);
+    grad.addColorStop(0, '#1d7050'); grad.addColorStop(1, '#0a3526');
+    ellipsePath(g, cx, fy, rx, ry); g.fillStyle = grad; g.fill();
+    ellipsePath(g, cx, fy, rx - 30 * U, ry - 17 * U);
+    g.lineWidth = 1.5; g.strokeStyle = 'rgba(212,175,90,.45)'; g.stroke();
+    drawCard(g, cx - 190 * U, fy - 28 * U, 14, 'A', '♠');
+    drawCard(g, cx - 135 * U, fy - 18 * U, -6, 'K', '♥');
+    drawChips(g, cx + 160 * U, fy + 25 * U, 5, '#96191e', '#520d10');
+    drawChips(g, cx + 230 * U, fy + 10 * U, 3, '#1e1e24', '#0d0d10');
+    drawChips(g, cx + 195 * U, fy + 50 * U, 4, '#cdaa55', '#7a622c');
+    drawLamp(g);
+    return c;
+  }
+  function drawShoeBox(g, x, y, s) {
+    g.save(); g.translate(x, y); g.rotate(-0.12);
+    roundRectPath(g, -48 * s, -26 * s, 96 * s, 52 * s, 5 * s);
+    g.fillStyle = '#14100d'; g.fill();
+    g.lineWidth = 1.5; g.strokeStyle = '#78623a'; g.stroke();
+    g.fillStyle = '#d9cfb4'; g.fillRect(-40 * s, -10 * s, 80 * s, 7 * s);
+    g.fillStyle = '#6a1318'; g.fillRect(-40 * s, -3 * s, 80 * s, 3 * s);
+    g.restore();
+  }
+  function drawDiscardTray(g, x, y, s) {
+    g.save(); g.translate(x, y); g.rotate(0.1);
+    roundRectPath(g, -38 * s, -26 * s, 76 * s, 52 * s, 5 * s);
+    g.fillStyle = 'rgba(255,255,255,.05)'; g.fill();
+    g.lineWidth = 1.5; g.strokeStyle = 'rgba(255,255,255,.28)'; g.stroke();
+    for (let i = 0; i < 5; i++) { g.fillStyle = `rgba(232,224,204,${0.5 - i * 0.06})`; g.fillRect(-30 * s, (6 - i * 6) * s, 60 * s, 3.5 * s); }
+    g.restore();
+  }
+  function buildTableRoom() {
+    const [c, g] = makeCanvas(W, H, DPR);
+    const rnd = seeded(11);
+    const cx = W / 2, s = Math.max(U, 0.5);
+    drawWall(g, rnd);
+    const top = H * 0.10;
+    let grad = g.createLinearGradient(0, top, 0, H);
+    grad.addColorStop(0, '#3b2616'); grad.addColorStop(1, '#1b100a');
+    g.fillStyle = grad; g.fillRect(0, top, W, H - top);
+    for (let i = 0; i < 160; i++) {
+      const y = top + rnd() * (H - top), x = rnd() * W * 0.5, w = W * (0.25 + rnd() * 0.7);
+      g.fillStyle = rnd() < 0.7 ? `rgba(0,0,0,${0.05 + rnd() * 0.08})` : `rgba(255,200,120,${0.02 + rnd() * 0.03})`;
+      g.fillRect(x, y, w, 1.2);
+    }
+    g.fillStyle = 'rgba(255,200,120,.2)'; g.fillRect(0, top, W, 2);
+    const fy = H * 0.58, ry = H * 0.44, rx = Math.min(W * 0.5, H * 1.0);
+    ellipsePath(g, cx, fy, rx + 24 * s, ry + 20 * s); g.fillStyle = '#2e1c10'; g.fill();
+    ellipsePath(g, cx, fy, rx + 24 * s, ry + 20 * s); g.lineWidth = 2; g.strokeStyle = 'rgba(255,200,120,.16)'; g.stroke();
+    ellipsePath(g, cx, fy, rx + 6 * s, ry + 5 * s); g.fillStyle = '#4a3020'; g.fill();
+    grad = g.createRadialGradient(cx, fy - ry * 0.15, 20, cx, fy, Math.max(rx, ry));
+    grad.addColorStop(0, '#1d7050'); grad.addColorStop(1, '#0a3526');
+    ellipsePath(g, cx, fy, rx, ry); g.fillStyle = grad; g.fill();
+    ellipsePath(g, cx, fy, rx - 30 * s, ry - 26 * s);
+    g.lineWidth = 1.5; g.strokeStyle = 'rgba(212,175,90,.4)'; g.stroke();
+    const dx = Math.min(rx * 0.55, 380 * s), dy = fy - ry * 0.84;
+    drawShoeBox(g, cx + dx, dy, s);
+    drawDiscardTray(g, cx - dx, dy, s);
+    drawLamp(g);
+    return c;
+  }
+  function buildLighting(kind) {
+    const p = kind === 'table' ? { py: 5.4, rx: 6.8, ry: 3.5, w: 0.92 } : { py: 6.9, rx: 4.8, ry: 1.6, w: 0.85 };
+    const lw = Math.max(8, Math.ceil(W / 6)), lh = Math.max(8, Math.ceil(H / 6));
+    const [dc, dg] = makeCanvas(lw, lh, 1);
+    const [gc, gg] = makeCanvas(lw, lh, 1);
+    const di = dg.createImageData(lw, lh), gi = gg.createImageData(lw, lh);
+    for (let y = 0; y < lh; y++) {
+      for (let x = 0; x < lw; x++) {
+        const dx = ((x + 0.5) / lw * W - W / 2) / H * 9;
+        const v = (y + 0.5) / lh * 9;
+        const dy = v + 0.5;
+        const cone = 1 - smooth(0.30, 0.78, Math.abs(dx) / dy);
+        const falloff = 1 / (1 + 0.045 * dy * dy);
+        const pool = 1 - smooth(0.25, 1.0, Math.hypot(dx / p.rx, (v - p.py) / p.ry));
+        const light = clamp(cone * falloff * 0.8 + pool * p.w);
+        const bright = clamp(0.05 + light * 0.95);
+        const i = (y * lw + x) * 4;
+        di.data[i] = 2; di.data[i + 1] = 1; di.data[i + 2] = 1; di.data[i + 3] = Math.round(255 * (1 - bright));
+        gi.data[i] = Math.round(255 * light * 0.28);
+        gi.data[i + 1] = Math.round(165 * light * 0.28);
+        gi.data[i + 2] = Math.round(70 * light * 0.28);
+        gi.data[i + 3] = 255;
+      }
+    }
+    dg.putImageData(di, 0, 0);
+    gg.putImageData(gi, 0, 0);
+    return { darkness: dc, glow: gc };
+  }
+  function makeSmokeSprite(seed) {
+    const rnd = seeded(seed * 97 + 3);
+    const [c, g] = makeCanvas(256, 256, 1);
+    for (let i = 0; i < 9; i++) {
+      const x = 128 + (rnd() - 0.5) * 80, y = 128 + (rnd() - 0.5) * 80, r = 45 + rnd() * 50;
+      const grad = g.createRadialGradient(x, y, 0, x, y, r);
+      grad.addColorStop(0, 'rgba(206,193,175,0.30)');
+      grad.addColorStop(1, 'rgba(206,193,175,0)');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 256, 256);
+    }
+    return c;
+  }
+  const sprites = [0, 1, 2, 3].map(makeSmokeSprite);
+  class Smoke {
+    constructor() { this.reset(true); }
+    reset(initial) {
+      this.sprite = sprites[(Math.random() * sprites.length) | 0];
+      this.x = rand(-100, W + 100);
+      this.y = initial ? rand(0, H) : H + rand(20, 160) * SU;
+      this.vx = rand(-9, 9); this.vy = rand(-22, -9);
+      this.scale = rand(0.8, 1.6); this.growth = rand(0.02, 0.06);
+      this.angle = rand(0, 360); this.spin = rand(-4, 4);
+      this.maxAlpha = rand(0.5, 0.9);
+      this.age = initial ? rand(0, 20) : 0;
+      this.life = rand(18, 30);
+      this.phase = rand(0, 6.28);
+    }
+    update(dt) {
+      this.age += dt;
+      this.x += (this.vx + Math.sin(this.age * 0.5 + this.phase) * 10) * SU * dt;
+      this.y += this.vy * SU * dt;
+      this.scale += this.growth * dt;
+      this.angle += this.spin * dt;
+      if (this.age > this.life) this.reset(false);
+    }
+    draw(g) {
+      const fade = Math.sin(clamp(this.age / this.life) * Math.PI);
+      const a = this.maxAlpha * fade;
+      if (a < 0.01) return;
+      g.globalAlpha = a * smokeGain;
+      g.save();
+      g.translate(this.x, this.y);
+      g.rotate(this.angle * Math.PI / 180);
+      const s = this.scale * SU;
+      g.scale(s, s);
+      g.drawImage(this.sprite, -128, -128);
+      g.restore();
+    }
+  }
+  class Dust {
+    constructor() { this.reset(false); }
+    reset(low) {
+      this.x = W / 2 + rand(-260, 260) * U;
+      this.y = low ? rand(0.55, 0.85) * H : rand(0.12, 0.85) * H;
+      this.vx = rand(-6, 6); this.vy = rand(-8, 3);
+      this.size = Math.random() < 0.3 ? 1.8 : 1.1;
+      this.phase = rand(0, 6.28);
+    }
+    update(dt, t) {
+      this.x += (this.vx + Math.sin(t * 0.7 + this.phase) * 4) * U * dt;
+      this.y += this.vy * U * dt;
+      if (this.y < H * 0.06 || Math.abs(this.x - W / 2) > 330 * U) this.reset(true);
+    }
+    draw(g, t) {
+      const a = clamp(0.3 + 0.3 * Math.sin(t * 1.3 + this.phase), 0.05, 0.6);
+      g.fillStyle = `rgba(255,215,150,${a})`;
+      g.beginPath(); g.arc(this.x, this.y, this.size, 0, 6.283); g.fill();
+    }
+  }
+  let smoke = [], dust = [];
+  let smokeGain = 1;
+
+  function resize() {
+    const r = stage.getBoundingClientRect();
+    const w = Math.round(r.width), h = Math.round(r.height);
+    if (!w || !h || (w === W && h === H)) return;
+    W = w; H = h;
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    U = Math.min(H / 720, W / 800);
+    SU = Math.max(U, 0.6);
+    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+    rooms = { menu: buildMenuRoom(), table: buildTableRoom() };
+    lights = { menu: buildLighting('menu'), table: buildLighting('table') };
+    const smokeCount = Math.round(28 + 16 * Math.min(1, (W * H) / (1280 * 720)));
+    if (!smoke.length) {
+      smoke = Array.from({ length: smokeCount }, () => new Smoke());
+      dust = Array.from({ length: 36 }, () => new Dust());
+    } else {
+      smoke.forEach(p => { if (p.x > W + 200) p.x = rand(0, W); });
+    }
   }
 
-  function cardFace(c) { return c.rank + c.suit; }
+  let last = 0, time = 0;
+  function frame(now) {
+    const t = now / 1000;
+    const dt = Math.min(0.05, t - last || 0.016);
+    last = t; time += dt;
+    const speed = reduceMotion ? 0.4 : 1;
 
-  /** 读取房间并渲染；可重试（replica 偶发延迟） */
+    const step = dt / 0.9;
+    blend += clamp((sceneMode === 'table' ? 1 : 0) - blend, -step, step);
+    const k = blend * blend * (3 - 2 * blend);
+    smokeGain = 1 - 0.62 * k;
+
+    if (settings.smoke) smoke.forEach(p => p.update(dt * speed));
+    dust.forEach(p => p.update(dt * speed, time));
+
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.drawImage(rooms.menu, 0, 0, W, H);
+    if (k > 0) { ctx.globalAlpha = k; ctx.drawImage(rooms.table, 0, 0, W, H); ctx.globalAlpha = 1; }
+
+    ctx.globalCompositeOperation = 'lighter';
+    if (k < 1) { ctx.globalAlpha = 1 - k; ctx.drawImage(lights.menu.glow, 0, 0, W, H); }
+    if (k > 0) { ctx.globalAlpha = k; ctx.drawImage(lights.table.glow, 0, 0, W, H); }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+
+    if (settings.smoke) { smoke.forEach(p => p.draw(ctx)); ctx.globalAlpha = 1; }
+
+    let flick = 1;
+    if (settings.flicker) flick = 0.965 + 0.025 * Math.sin(time * 7.3) + 0.01 * Math.sin(time * 17.1 + 1.3);
+    flick = clamp(flick);
+    if (k < 1) { ctx.globalAlpha = flick * (1 - k); ctx.drawImage(lights.menu.darkness, 0, 0, W, H); }
+    if (k > 0) { ctx.globalAlpha = flick * k; ctx.drawImage(lights.table.darkness, 0, 0, W, H); }
+    ctx.globalAlpha = 1;
+    stage.style.setProperty('--flick', (1 - (1 - flick) * 3).toFixed(3));
+
+    ctx.globalCompositeOperation = 'lighter';
+    const bx = W / 2, by = 56 * U;
+    const bulb = ctx.createRadialGradient(bx, by, 0, bx, by, 70 * U);
+    bulb.addColorStop(0, 'rgba(255,205,130,0.55)');
+    bulb.addColorStop(1, 'rgba(255,205,130,0)');
+    ctx.fillStyle = bulb;
+    ctx.fillRect(bx - 70 * U, by - 70 * U, 140 * U, 140 * U);
+    dust.forEach(p => p.draw(ctx, time));
+    ctx.globalCompositeOperation = 'source-over';
+
+    requestAnimationFrame(frame);
+  }
+
+  /* =================== card DOM (flip + deal-in, same as single player) =================== */
+  const RANK_NAMES = { A: 'Ace', K: 'King', Q: 'Queen', J: 'Jack' };
+  const SUIT_NAMES = { '♠': 'spades', '♥': 'hearts', '♦': 'diamonds', '♣': 'clubs' };
+  const cardName = (c) => (RANK_NAMES[c.rank] || c.rank) + ' of ' + SUIT_NAMES[c.suit];
+  const cardEls = new Map();
+  const dealDelay = new Map();
+  let dealSeq = 0;
+
+  function makeCardEl(card, down) {
+    const d = document.createElement('div');
+    d.className = 'card' + (card.suit === '♥' || card.suit === '♦' ? ' red' : '');
+    d.dataset.id = card.id;
+    d.setAttribute('role', 'img');
+    d.innerHTML = `<div class="inner"><div class="face"><span class="corner"><b>${card.rank}</b><i>${card.suit}</i></span><span class="pip">${card.suit}</span><span class="corner br"><b>${card.rank}</b><i>${card.suit}</i></span></div><div class="back"></div></div>`;
+    setDown(d, card, down);
+    return d;
+  }
+  function setDown(d, card, down) {
+    d.classList.toggle('down', down);
+    d.setAttribute('aria-label', down ? 'Face-down card' : cardName(card));
+  }
+  function syncCards(container, cards, downFn) {
+    const wanted = cards.map((c, i) => {
+      const down = downFn(c, i);
+      let d = cardEls.get(c.id);
+      if (!d) {
+        d = makeCardEl(c, down);
+        cardEls.set(c.id, d);
+        if (dealDelay.has(c.id)) { d.classList.add('enter'); d.style.setProperty('--d', dealDelay.get(c.id) + 's'); d.addEventListener('animationend', () => d.classList.remove('enter'), { once: true }); }
+        if (reduceMotion) d.classList.remove('enter');
+      } else {
+        setDown(d, c, down);
+      }
+      return d;
+    });
+    wanted.forEach((d, i) => { if (container.children[i] !== d) container.insertBefore(d, container.children[i] || null); });
+    while (container.children.length > wanted.length) container.removeChild(container.lastChild);
+    container.classList.toggle('many', wanted.length >= 5);
+  }
+  function resetCards() { cardEls.clear(); dealDelay.clear(); }
+
+  /* =================== net + state =================== */
+  const bar = $('netbar');
+  const lobby = $('menu-ui');
+  const tableUi = $('table-ui');
+  const btnCreate = $('btnCreate'), btnJoin = $('btnJoin');
+  const playerNameInput = $('playerName'), joinRoomInput = $('joinRoom');
+  const roomtag = $('roomtag'), bank = $('bank'), banner = $('banner');
+  const shoeCount = $('shoe-count'), shoeFill = $('shoe-fill');
+  const dealerCardsEl = $('dealer-cards'), dealerTotal = $('dealer-total');
+  const handsEl = $('hands'), betAmount = $('bet-amount');
+  const panels = { bet: $('panel-bet'), play: $('panel-play'), next: $('panel-next'), broke: $('panel-broke') };
+  const chipBtns = Array.from(document.querySelectorAll('.chipbtn'));
+  const btnClear = $('btn-clear'), btnDeal = $('btn-deal'), btnHit = $('btn-hit'), btnStand = $('btn-stand'), btnNext = $('btn-next'), btnRestart = $('btn-restart');
+  const btnLeave = $('btn-leave');
+
+  let client = null;
+  let myId = null, myRoom = null, isHost = false, channel = null;
+  let room = null;                 // the shared state object from the DB
+  let busy = false, epoch = 0;
+  let pendingBet = 0;
+
+  const playersOf = () => Object.entries((room && room.players) || {});
+  const amIn = (r) => r && r.players && Object.prototype.hasOwnProperty.call(r.players, myId);
+
   async function fetchRoom(retries) {
     for (let i = 0; i < (retries || 1); i++) {
       const { data, error } = await client.from('rooms').select('state').eq('code', myRoom).maybeSingle();
@@ -238,246 +751,459 @@ async function init() {
     }
     return null;
   }
-
+  /** read-modify-write with one retry on conflict */
   async function updateRoom(mutate) {
-    const room = await fetchRoom(3);
-    if (!room) { log('⚠️ 读取房间失败，请重试'); return null; }
-    mutate(room);
-    const { error } = await client.from('rooms')
-      .update({ state: room, updated_at: new Date().toISOString() })
-      .eq('code', myRoom);
-    if (error) { log('⚠️ 更新失败：' + error.message); return null; }
-    render(room);   // 本地立即反馈，不等推送
-    return room;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const r = await fetchRoom(3);
+      if (!r) { setBar('err', 'Could not read the room. Check your connection.'); return null; }
+      mutate(r);
+      const { error } = await client.from('rooms')
+        .update({ state: r, updated_at: new Date().toISOString() })
+        .eq('code', myRoom);
+      if (!error) { applyState(r); return r; }
+      await sleep(500);
+    }
+    setBar('err', 'Update failed (someone else moved first). Try again.');
+    return null;
+  }
+  function setBar(kind, text) {
+    bar.className = 'netbar ' + kind;
+    bar.innerHTML = esc(text);
+    bar.hidden = false;
   }
 
-  /* ==================== 房间 ==================== */
-  btnCreate.addEventListener('click', async () => {
-    const name = playerNameInput.value.trim() || '玩家';
-    btnCreate.disabled = true;
-    const roomId = Math.random().toString(36).slice(2, 6).toUpperCase();
-    myId = randId();
-    myRoom = roomId;
-    isHost = true;
+  /* =================== rendering =================== */
+  let handEls = new Map();
 
+  function labelFor(cards, phase) {
+    const v = handValue(cards);
+    if (v.bust) return { text: 'Bust', cls: 'bust' };
+    if (cards.length === 2 && v.total === 21) return { text: 'Blackjack', cls: 'bj' };
+    return { text: (v.soft && v.total < 21 ? 'Soft ' : '') + v.total, cls: '' };
+  }
+
+  function renderDealer() {
+    const cards = (room && room.dealer) || [];
+    syncCards(dealerCardsEl, cards, (c, i) => i === 1 && room.phase !== 'settled');
+    if (!cards.length) { dealerTotal.hidden = true; return; }
+    const holeDown = room.phase !== 'settled';
+    const lab = holeDown ? { text: String(handValue([cards[0]]).total), cls: '' } : labelFor(cards, room.phase);
+    dealerTotal.hidden = false;
+    dealerTotal.textContent = lab.text;
+    dealerTotal.className = 'pill ' + lab.cls;
+  }
+
+  const RESULT_TEXT = { blackjack: 'Blackjack', win: 'Win', lose: 'Lose', bust: 'Bust', push: 'Push', playing: 'Playing', waiting: 'Waiting', stand: 'Stand' };
+
+  function renderPlayers() {
+    if (!room) return;
+    const seen = new Set();
+    for (const [pid, p] of playersOf()) {
+      seen.add(pid);
+      let el = handEls.get(pid);
+      if (!el) {
+        el = document.createElement('div');
+        el.className = 'hand';
+        el.innerHTML = '<div class="hand-name"></div><div class="cards"></div><div class="hand-meta"><span class="pill total"></span><span class="pill bet"></span></div><div class="result" hidden></div>';
+        handsEl.appendChild(el);
+        handEls.set(pid, el);
+      }
+      el.classList.toggle('me', pid === myId);
+      el.classList.toggle('active', room.phase === 'playing' && room.currentTurn === pid);
+      el.classList.toggle('out', p.status === 'broke');
+      el.querySelector('.hand-name').innerHTML = esc(p.name || 'Player') + (p.isHost ? ' · host' : '') + (pid === myId ? ' (you)' : '');
+
+      const cards = (room.hands && room.hands[pid]) || [];
+      syncCards(el.querySelector('.cards'), cards, () => false);
+      const total = el.querySelector('.total');
+      if (cards.length) {
+        const lab = labelFor(cards, room.phase);
+        total.hidden = false;
+        total.textContent = lab.text;
+        total.className = 'pill total ' + lab.cls;
+      } else { total.hidden = true; }
+      el.querySelector('.bet').textContent = p.bet > 0 ? fmt(p.bet) : '';
+
+      const res = el.querySelector('.result');
+      if (room.phase === 'settled' && p.status && !['waiting', 'playing', 'stand'].includes(p.status)) {
+        res.hidden = false;
+        res.className = 'result ' + p.status;
+        const net = p.net;
+        res.textContent = (RESULT_TEXT[p.status] || p.status) + (net != null && p.status !== 'push' ? ' ' + (net > 0 ? '+' : '−') + fmt(Math.abs(net)) : '');
+      } else if (room.phase === 'playing' && room.currentTurn === pid) {
+        res.hidden = false; res.className = 'result playing'; res.textContent = 'Their move';
+      } else { res.hidden = true; }
+    }
+    for (const [pid, el] of handEls) {
+      if (!seen.has(pid)) { el.remove(); handEls.delete(pid); }
+    }
+  }
+
+  function bannerHTML() {
+    if (!room) return '';
+    const me = room.players && room.players[myId];
+    switch (room.phase) {
+      case 'betting':
+        if (me && me.bankroll < MIN_CHIP) return 'You are out of chips.';
+        if (pendingBet > 0) return `Bet <strong>${fmt(pendingBet)}</strong>. Add chips${isHost ? ', or press Deal. Only seats with a bet are dealt in.' : '.'}`;
+        return isHost
+          ? 'Place your bet, then press <strong>Deal</strong>. Only seats with a bet are dealt in.'
+          : 'Place your bet. The host deals when everyone is in.';
+      case 'playing': {
+        const turn = room.players && room.players[room.currentTurn];
+        if (room.currentTurn === myId) return 'Your move.';
+        return `Waiting for <strong>${esc(turn ? turn.name : '…')}</strong>…`;
+      }
+      case 'settled': {
+        if (!me) return '';
+        const parts = [];
+        if (room.dealerBJ) parts.push('The house has blackjack.');
+        if (me.net > 0) parts.push(`You win <strong>${fmt(me.net)}</strong>.`);
+        else if (me.net < 0) parts.push(`You lose <strong>${fmt(-me.net)}</strong>.`);
+        else parts.push('Push. Your bet is returned.');
+        return parts.join(' ');
+      }
+    }
+    return '';
+  }
+
+  function renderPanels() {
+    const p = room ? room.phase : 'betting';
+    const me = room && room.players && room.players[myId];
+    const myTurn = p === 'playing' && room.currentTurn === myId;
+    const settled = p === 'settled';
+    const broke = me && me.bankroll < MIN_CHIP;
+
+    panels.bet.hidden = !(p === 'betting' && !broke);
+    panels.play.hidden = !myTurn;
+    panels.next.hidden = !(settled && isHost);
+    panels.broke.hidden = !broke;
+
+    if (!panels.bet.hidden) {
+      chipBtns.forEach(c => {
+        const a = +c.dataset.amount;
+        c.disabled = busy || pendingBet + a > (me ? me.bankroll : 0);
+      });
+      btnClear.disabled = busy || pendingBet === 0;
+      btnDeal.disabled = busy || (isHost ? (!amIn(room) || !playersOf().some(([, pl]) => (pl.bet || 0) > 0)) : true);
+      btnDeal.textContent = isHost ? 'Deal' : 'Host deals';
+      betAmount.textContent = fmt(pendingBet);
+    }
+    if (!panels.play.hidden) {
+      btnHit.disabled = busy;
+      btnStand.disabled = busy;
+    }
+    btnNext.disabled = busy;
+  }
+
+  function applyState(r) {
+    room = r;
+    render();
+  }
+
+  function render() {
+    if (!room) return;
+    bank.textContent = fmt(room.players?.[myId]?.bankroll ?? 0);
+    shoeCount.textContent = String(room.deck ? room.deck.length : 52);
+    shoeFill.style.width = (100 * (room.deck ? room.deck.length : 52) / 52) + '%';
+    renderDealer();
+    renderPlayers();
+    banner.innerHTML = '<span>' + bannerHTML() + '</span>';
+    renderPanels();
+  }
+
+  /* =================== flow =================== */
+  function setMode(m) {
+    sceneMode = m;
+    lobby.hidden = m === 'table';
+    tableUi.hidden = m !== 'table';
+  }
+
+  async function enterRoom(code, asHost) {
+    myRoom = code; isHost = asHost;
+    roomtag.textContent = code;
+    resetCards();
+    handEls.forEach(el => el.remove()); handEls.clear();
+    pendingBet = 0;
+    setMode('table');
+    const r = await fetchRoom(4);
+    if (r) applyState(r);
+    if (channel) client.removeChannel(channel);
+    channel = client.channel('room:' + myRoom)
+      .on('postgres_changes',
+        { event: '*', schema: 'public', table: 'rooms', filter: 'code=eq.' + myRoom },
+        (payload) => {
+          const fresh = payload.new && payload.new.state;
+          if (fresh) applyState(fresh);
+        })
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') setBar('ok', 'Live at the table.');
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') setBar('err', 'Live sync hiccup (' + status + '). Actions still work.');
+      });
+    setTimeout(() => { if (!bar.className.includes('err')) bar.hidden = true; }, 3000);
+  }
+
+  async function leaveTable() {
+    epoch++;
+    busy = false;
+    if (myRoom && amIn(room)) {
+      await updateRoom(r => {
+        delete r.players[myId];
+        if (r.hands) delete r.hands[myId];
+        if (r.currentTurn === myId) r.currentTurn = null;
+      });
+    }
+    if (channel) { client.removeChannel(channel); channel = null; }
+    myRoom = null; room = null; isHost = false; pendingBet = 0;
+    resetCards();
+    handEls.forEach(el => el.remove()); handEls.clear();
+    setMode('menu');
+  }
+
+  /* =================== actions =================== */
+  async function act(fn) {
+    if (busy) return;
+    busy = true; const e = epoch;
+    try { await fn(); } finally { if (e === epoch) { busy = false; render(); } }
+  }
+
+  function chip(a) {
+    const me = room?.players?.[myId];
+    if (!me || room.phase !== 'betting') return;
+    if (pendingBet + a > me.bankroll) return;
+    pendingBet += a;
+    render();
+  }
+  function clearBet() { pendingBet = 0; render(); }
+
+  async function placeBet() {
+    const amt = pendingBet;
+    if (amt <= 0) return;
+    await act(async () => {
+      await updateRoom(r => { r.players[myId].bet = (r.players[myId].bet || 0) + amt; });
+      pendingBet = 0;
+    });
+  }
+
+  btnDeal.addEventListener('click', () => act(async () => {
+    if (!isHost || !room || room.phase === 'playing') return;
+    if (room.phase === 'betting') {
+      const bettors = playersOf().filter(([, p]) => (p.bet || 0) > 0 && p.bankroll >= p.bet);
+      if (!bettors.length) return;
+      // deal: only seats with chips in the circle are dealt in
+      room.round = (room.round || 0) + 1;
+      const deck = createDeck();
+      let seq = 0;
+      const give = () => { const c = deck.pop(); c.id = myRoom + '-' + room.round + '-' + (seq++); return c; };
+      room.hands = {};
+      let delay = 0;
+      for (const [pid, p] of bettors) {
+        room.hands[pid] = [give(), give()];
+        p.bankroll -= p.bet;
+        p.net = null;
+        dealDelay.set(room.hands[pid][0].id, delay); delay += 0.16;
+        dealDelay.set(room.hands[pid][1].id, delay); delay += 0.16;
+      }
+      room.deck = deck;
+      room.dealer = [give(), give()];
+      dealDelay.set(room.dealer[0].id, delay); delay += 0.16;
+      dealDelay.set(room.dealer[1].id, delay);
+
+      const dealerBJ = isTwoCard21(room.dealer);
+      room.dealerBJ = dealerBJ;
+      if (dealerBJ) {
+        settle(room);
+      } else {
+        room.phase = 'playing';
+        for (const [pid] of bettors) {
+          room.players[pid].status = isTwoCard21(room.hands[pid]) ? 'blackjack' : 'playing';
+        }
+        const first = bettors.find(([pid]) => room.players[pid].status === 'playing');
+        if (!first) { settle(room); }
+        else room.currentTurn = first[0];
+      }
+      await push(room);
+    } else if (room.phase === 'settled') {
+      // next round
+      room.phase = 'betting';
+      room.hands = {};
+      room.dealer = [];
+      room.dealerBJ = false;
+      room.currentTurn = null;
+      room.deck = createDeck();
+      for (const [, p] of playersOf()) { p.bet = 0; p.status = p.bankroll < MIN_CHIP ? 'broke' : 'waiting'; p.net = null; }
+      for (const [, el] of handEls) el.querySelector('.cards').innerHTML = '';
+      resetCards();
+      await push(room);
+    }
+  }));
+
+  function settle(r) {
+    r.phase = 'settled';
+    r.currentTurn = null;
+    const dv = handValue(r.dealer || []);
+    for (const pid of Object.keys(r.hands || {})) {
+      const p = r.players[pid];
+      if (!p) continue;
+      const hv = handValue(r.hands[pid] || []);
+      const natural = p.status === 'blackjack';
+      let ret = 0;
+      if (natural && r.dealerBJ) { p.status = 'push'; ret = p.bet; }
+      else if (natural) { p.status = 'blackjack'; ret = p.bet * 2.5; }
+      else if (hv.bust) { p.status = 'bust'; ret = 0; }
+      else if (r.dealerBJ) { p.status = 'lose'; ret = 0; }
+      else if (dv.bust || hv.total > dv.total) { p.status = 'win'; ret = p.bet * 2; }
+      else if (hv.total < dv.total) { p.status = 'lose'; ret = 0; }
+      else { p.status = 'push'; ret = p.bet; }
+      p.net = ret - p.bet;
+      p.bankroll += ret;
+    }
+  }
+
+  function push(r) {
+    // keep the flip of the hole card visible for a beat
+    return client.from('rooms').update({ state: r, updated_at: new Date().toISOString() }).eq('code', myRoom)
+      .then(({ error }) => { if (error) setBar('err', 'Sync failed: ' + error.message); else applyState(r); });
+  }
+
+  btnHit.addEventListener('click', () => act(async () => {
+    await updateRoom(r => {
+      if (r.phase !== 'playing' || r.currentTurn !== myId) return;
+      const hand = r.hands[myId] || [];
+      if (!r.deck || !r.deck.length) return;
+      const c = r.deck.pop(); c.id = myRoom + '-' + (r.round || 0) + '-' + c.rank + c.suit + hand.length + Math.random().toString(36).slice(2, 5);
+      hand.push(c);
+      r.hands[myId] = hand;
+      const v = handValue(hand);
+      if (v.bust) { r.players[myId].status = 'bust'; advance(r); }
+      else if (v.total === 21) { r.players[myId].status = 'stand'; advance(r); }
+    });
+  }));
+
+  btnStand.addEventListener('click', () => act(async () => {
+    await updateRoom(r => {
+      if (r.phase !== 'playing' || r.currentTurn !== myId) return;
+      r.players[myId].status = 'stand';
+      advance(r);
+    });
+  }));
+
+  function advance(r) {
+    const pids = Object.keys(r.players);
+    const from = pids.indexOf(r.currentTurn);
+    for (let i = from + 1; i < pids.length; i++) {
+      const st = r.players[pids[i]].status;
+      if (st === 'playing') { r.currentTurn = pids[i]; return; }
+    }
+    // everyone done: the house plays
+    const dealer = [...(r.dealer || [])];
+    while (handValue(dealer).total < 17 && r.deck.length) {
+      const c = r.deck.pop(); c.id = 'house-' + (r.round || 0) + '-' + dealer.length;
+      dealer.push(c);
+    }
+    r.dealer = dealer;
+    settle(r);
+  }
+
+  btnNext.addEventListener('click', () => btnDeal.click());
+
+  btnRestart.addEventListener('click', () => act(async () => {
+    await updateRoom(r => {
+      if (r.players[myId]) { r.players[myId].bankroll = START_BANKROLL; r.players[myId].status = 'waiting'; r.players[myId].brokeFlag = false; }
+    });
+  }));
+
+  btnLeave.addEventListener('click', () => act(leaveTable));
+
+  document.addEventListener('keydown', (e) => {
+    if (tableUi.hidden || busy) return;
+    const k = e.key.toLowerCase();
+    if (k === 'h' && !panels.play.hidden) btnHit.click();
+    else if (k === 's' && !panels.play.hidden) btnStand.click();
+    else if (k === 'escape' && !tableUi.hidden) btnLeave.click();
+  });
+
+  /* =================== lobby wiring =================== */
+  btnCreate.addEventListener('click', async () => {
+    const name = (playerNameInput.value.trim() || 'Player').slice(0, 14);
+    btnCreate.disabled = true;
+    const code = Math.random().toString(36).slice(2, 6).toUpperCase();
+    myId = Math.random().toString(36).slice(2, 8);
     const initialState = {
-      code: roomId,
+      code,
       phase: 'betting',
+      round: 0,
       deck: createDeck(),
       dealer: [],
       hands: {},
       currentTurn: null,
+      dealerBJ: false,
       players: {
-        [myId]: { name, isHost: true, hand: [], bet: 0, status: 'waiting', score: 0 }
+        [myId]: { name, isHost: true, bankroll: START_BANKROLL, bet: 0, status: 'waiting', net: null }
       }
     };
-
-    const { error } = await client.from('rooms').insert([{ code: roomId, state: initialState }]);
+    const { error } = await client.from('rooms').insert([{ code, state: initialState }]);
     btnCreate.disabled = false;
-    if (error) { alert('创建失败：' + error.message); return; }
-    await enterRoom(roomId);
-    log('房间已创建，把房间号 ' + roomId + ' 告诉朋友');
+    if (error) { setBar('err', 'Could not create the table: ' + error.message); return; }
+    await enterRoom(code, true);
   });
 
   btnJoin.addEventListener('click', async () => {
-    const name = playerNameInput.value.trim() || '玩家';
-    const rid = joinRoomInput.value.trim().toUpperCase();
-    if (!rid) return alert('请输入房间号');
+    const name = (playerNameInput.value.trim() || 'Player').slice(0, 14);
+    const code = joinRoomInput.value.trim().toUpperCase();
+    if (code.length !== 4) { setBar('err', 'Room codes are 4 characters.'); return; }
     btnJoin.disabled = true;
-    myId = randId();
-    myRoom = rid;
-    isHost = false;
-
-    const room = await fetchRoom(3);
+    myId = Math.random().toString(36).slice(2, 8);
+    const { data, error } = await client.from('rooms').select('state').eq('code', code).maybeSingle();
     btnJoin.disabled = false;
-    if (!room) return alert('房间不存在或网络异常');
-
-    const joined = await updateRoom(r => {
-      r.players[myId] = { name, isHost: false, hand: [], bet: 0, status: 'waiting', score: 0 };
+    if (error || !data) { setBar('err', 'No table with that code.'); return; }
+    const r = data.state;
+    if (Object.keys(r.players || {}).length >= 6) { setBar('err', 'That table is full (6 seats).'); return; }
+    const join = await updateRoom(x => {
+      x.players[myId] = { name, isHost: false, bankroll: START_BANKROLL, bet: 0, status: r.phase === 'betting' ? 'waiting' : 'watching', net: null };
     });
-    if (!joined) return alert('加入失败，请重试');
-    await enterRoom(rid);
-    log('你已加入房间 ' + rid);
+    if (!join) return;
+    await enterRoom(code, false);
   });
 
-  async function enterRoom(roomId) {
-    myRoom = roomId;
-    lobby.classList.add('hidden');
-    game.classList.remove('hidden');
-    roomIdBadge.textContent = roomId;
-    myRoleBadge.textContent = isHost ? '房主' : '玩家';
-    myRoleBadge.style.background = isHost ? '#4ade80' : '#f87171';
+  joinRoomInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') btnJoin.click(); });
+  playerNameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') btnCreate.click(); });
 
-    // 立即拉取一次并渲染（不等推送）
-    const room = await fetchRoom(3);
-    if (room) render(room);
+  /* =================== boot =================== */
+  async function boot() {
+    new ResizeObserver(resize).observe(stage);
+    resize();
+    requestAnimationFrame(frame);
 
-    // 订阅实时变化（别人操作时自动刷新）
-    if (channel) client.removeChannel(channel);
-    channel = client.channel('room:' + myRoom)
-      .on('postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'rooms', filter: 'code=eq.' + myRoom },
-        (payload) => render(payload.new.state))
-      .subscribe((status) => {
-        if (status === 'SUBSCRIBED') log('🔔 实时同步已开启');
-        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') log('⚠️ 实时同步异常：' + status);
-      });
-  }
-
-  /* ==================== 渲染 ==================== */
-  function render(data) {
-    if (!data) return;
-    phaseText.textContent = (data.phase || '').toUpperCase();
-    playersGrid.innerHTML = '';
-
-    for (const [pid, p] of Object.entries(data.players || {})) {
-      const el = document.createElement('div');
-      el.className = 'hand ' + (pid === myId ? 'me' : 'opponent');
-      el.innerHTML = `
-        <h3>${(p.name || '玩家').replace(/</g,'&lt;')} ${pid === myId ? '(你)' : ''}</h3>
-        <div class="cards"></div>
-        <div class="status"></div>
-      `;
-      playersGrid.appendChild(el);
-
-      const cardBox = el.querySelector('.cards');
-      const statusBox = el.querySelector('.status');
-
-      const hand = data.hands?.[pid] || p.hand || [];
-      if (hand.length > 0) {
-        cardBox.innerHTML = hand.map((c, i) => {
-          const down = (pid !== myId && i === 1 && data.phase !== 'settled') ? ' down' : '';
-          return `<div class="card-img${down}">${down ? '?' : cardFace(c)}</div>`;
-        }).join('');
+    const ok = await loadSupabase();
+    if (!ok) {
+      setBar('err', 'The house is unreachable (CDN blocked). Try another network.');
+      return;
+    }
+    try {
+      client = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+      let probeErr = null;
+      for (let i = 0; i < 3; i++) {
+        const probe = await client.from('rooms').select('code').limit(1);
+        if (!probe.error) { probeErr = null; break; }
+        probeErr = probe.error.message;
+        await sleep(800);
       }
-
-      const hv = handValue(hand);
-      let txt = '';
-      if (p.bet > 0) txt += `下注 ${p.bet} · `;
-      if (hand.length > 0) txt += `点数 ${hv.total}${hv.bust ? '（爆）' : ''} · `;
-      txt += p.status || '等待中';
-      statusBox.textContent = txt;
-      statusBox.className = 'status ' + (['win','blackjack'].includes(p.status) ? 'win' : ['lose','bust'].includes(p.status) ? 'lose' : p.status === 'push' ? 'push' : '');
-    }
-
-    const dealer = data.dealer || [];
-    dealerCards.innerHTML = dealer.map((c, i) => {
-      const down = (i === 1 && data.phase !== 'settled') ? ' down' : '';
-      return `<div class="card-img${down}">${down ? '?' : cardFace(c)}</div>`;
-    }).join('');
-    dealerStatus.textContent = (data.phase === 'settled' && dealer.length > 1)
-      ? `庄家点数 ${handValue(dealer).total}` : '';
-
-    const me = data.players?.[myId];
-    const myTurn = data.phase === 'playing' && data.currentTurn === myId && me && me.status === 'playing';
-
-    actionPanel.classList.add('hidden');
-    playerActions.classList.add('hidden');
-
-    if (data.phase === 'betting') {
-      actionPanel.classList.remove('hidden');
-      btnDeal.textContent = isHost ? '发牌（开始局）' : '等待房主发牌…';
-      btnDeal.disabled = !isHost;
-      btnBet.disabled = false;
-    } else if (data.phase === 'playing') {
-      btnDeal.disabled = true;
-      if (isHost) { actionPanel.classList.remove('hidden'); btnDeal.textContent = '等待玩家操作…'; }
-      playerActions.classList.toggle('hidden', !myTurn);
-    } else if (data.phase === 'settled') {
-      if (isHost) { actionPanel.classList.remove('hidden'); btnDeal.textContent = '下一局'; btnDeal.disabled = false; }
-      playerActions.classList.add('hidden');
+      if (probeErr) throw new Error('database: ' + probeErr);
+      setBar('ok', 'Welcome to the underground. Take a seat.');
+      setTimeout(() => { bar.hidden = true; }, 3500);
+      btnCreate.disabled = false;
+      btnJoin.disabled = false;
+    } catch (e) {
+      setBar('err', 'Connection failed: ' + e.message + ' ');
+      const b = document.createElement('button');
+      b.textContent = 'Retry';
+      b.addEventListener('click', () => location.reload());
+      bar.appendChild(b);
     }
   }
-
-  /* ==================== 操作 ==================== */
-  btnBet.addEventListener('click', async () => {
-    const amt = parseInt(betInput.value) || 0;
-    if (amt <= 0) return;
-    await updateRoom(r => { r.players[myId].bet = amt; });
-    log(`你下注了 ${amt}`);
-  });
-
-  btnDeal.addEventListener('click', async () => {
-    if (!isHost) return;
-    await updateRoom(room => {
-      const players = Object.keys(room.players || {});
-      if (data_phase(players, room)) { alert('所有人都要下注才能发牌'); return; }
-      const deck = createDeck();
-      const hands = {};
-      for (const pid of players) hands[pid] = [deck.pop(), deck.pop()];
-      const dealer = [deck.pop(), deck.pop()];
-      room.phase = 'playing';
-      room.deck = deck;
-      room.dealer = dealer;
-      room.hands = hands;
-      room.currentTurn = players[0];
-      for (const pid of players) room.players[pid].status = 'playing';
-    });
-    log('发牌完毕，游戏开始');
-  });
-
-  function data_phase(players, room) {
-    return players.some(pid => !room.players[pid].bet || room.players[pid].bet <= 0);
-  }
-
-  btnHit.addEventListener('click', async () => {
-    await updateRoom(room => {
-      if (room.phase !== 'playing' || room.currentTurn !== myId) return;
-      const hand = [...(room.hands[myId] || [])];
-      if (!room.deck || !room.deck.length) return;
-      hand.push(room.deck.pop());
-      room.hands[myId] = hand;
-      const v = handValue(hand);
-      if (v.bust) { room.players[myId].status = 'bust'; advanceTurn(room); }
-      else if (v.total === 21) { room.players[myId].status = 'stand'; advanceTurn(room); }
-    });
-  });
-
-  btnStand.addEventListener('click', async () => {
-    await updateRoom(room => {
-      if (room.phase !== 'playing' || room.currentTurn !== myId) return;
-      room.players[myId].status = 'stand';
-      advanceTurn(room);
-    });
-  });
-
-  /** 轮到下一个还没结束的玩家；全结束则庄家补牌并结算 */
-  function advanceTurn(room) {
-    const pids = Object.keys(room.players || {});
-    const from = pids.indexOf(room.currentTurn);
-    for (let i = from + 1; i < pids.length; i++) {
-      const p = room.players[pids[i]];
-      if (p.status === 'playing' || p.status === 'waiting') {
-        room.currentTurn = pids[i];
-        return;
-      }
-    }
-    // 全部结束 → 庄家按规则补牌
-    const dealer = [...(room.dealer || [])];
-    while (handValue(dealer).total < 17 && room.deck.length) dealer.push(room.deck.pop());
-    room.dealer = dealer;
-    room.phase = 'settled';
-    room.currentTurn = null;
-
-    const dv = handValue(dealer);
-    for (const pid of pids) {
-      const p = room.players[pid];
-      const hv = handValue(room.hands[pid] || []);
-      if (hv.bust) p.status = 'bust';
-      else if (dv.bust || hv.total > dv.total) p.status = 'win';
-      else if (hv.total < dv.total) p.status = 'lose';
-      else p.status = 'push';
-    }
-  }
-}
-
-/* ---------- 启动 ---------- */
-init().catch(e => {
-  const bar = document.getElementById('netbar');
-  bar.className = 'netbar err';
-  bar.textContent = '❌ 出错：' + (e && e.message ? e.message : e);
-  console.error(e);
-});
+  boot();
+})();
 </script>
 </body>
 </html>
