@@ -1,0 +1,15 @@
+# Local secrets - never commit
+secrets.js
+secret.md
+secret/
+secret
+.claude/
+
+# Python venv
+.venv/
+
+# Node modules
+node_modules/
+
+# macOS
+.DS_Store

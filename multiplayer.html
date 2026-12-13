@@ -94,18 +94,11 @@
 <!-- 本地密钥配置 (secrets.js 已在 .gitignore 中，不会被提交) -->
 <script src="secrets.js"></script>
 <script>
-  // 从 secrets.js 读取配置
-  const SUPABASE_URL = window.SUPABASE_CONFIG?.SUPABASE_URL || 'YOUR_SUPABASE_URL';
-  const SUPABASE_ANON_KEY = window.SUPABASE_CONFIG?.SUPABASE_ANON_KEY || 'YOUR_SUPABASE_ANON_KEY';
+  // 配置：secrets.js（本地，不入库）可覆盖；线上用内置的 publishable key（公开设计，安全靠 RLS）
+  const SUPABASE_URL = window.SUPABASE_CONFIG?.SUPABASE_URL || 'https://gtshzvtrwptlnomppdtb.supabase.co';
+  const SUPABASE_ANON_KEY = window.SUPABASE_CONFIG?.SUPABASE_ANON_KEY || 'sb_publishable_b5XhIrJnTw-A3MVYT8ReaQ_nPF5_JDX';
 
-  if (SUPABASE_URL === 'YOUR_SUPABASE_URL' || SUPABASE_ANON_KEY === 'YOUR_SUPABASE_ANON_KEY') {
-    alert('⚠️ 请先在 secrets.js 中填入你的 Supabase URL 和 Anon Key\n\n' +
-          '1. 打开 secrets.js\n' +
-          '2. 填入 SUPABASE_URL 和 SUPABASE_ANON_KEY\n' +
-          '3. 刷新页面');
-  }
-
-  const supabase = supabaseClient.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
   // DOM
   const lobby = document.getElementById('lobby');
