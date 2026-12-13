@@ -753,19 +753,23 @@ async function loadSupabase() {
     }
     return null;
   }
-  /** read-modify-write with one retry on conflict */
+  /** Atomic read-modify-write (CAS on version): two players acting at once
+   *  can no longer overwrite each other — the loser retries on fresh state. */
   async function updateRoom(mutate) {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const r = await fetchRoom(3);
-      if (!r) { setBar('err', 'Could not read the room. Check your connection.'); return null; }
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const { data, error } = await client.from('rooms').select('state,version').eq('code', myRoom).maybeSingle();
+      if (error || !data) { await sleep(300); continue; }
+      const r = data.state;
+      const v = data.version || 0;
       mutate(r);
-      const { error } = await client.from('rooms')
-        .update({ state: r, updated_at: new Date().toISOString() })
-        .eq('code', myRoom);
-      if (!error) { applyState(r); return r; }
-      await sleep(500);
+      const { data: upd, error: uErr } = await client.from('rooms')
+        .update({ state: r, version: v + 1, updated_at: new Date().toISOString() })
+        .eq('code', myRoom).eq('version', v)
+        .select('code');
+      if (!uErr && upd && upd.length) { applyState(r); return r; }
+      await sleep(120 + Math.random() * 260);   // someone moved first: re-read and re-apply
     }
-    setBar('err', 'Update failed (someone else moved first). Try again.');
+    setBar('err', 'The table is busy — try again in a moment.');
     return null;
   }
   function setBar(kind, text) {
@@ -987,56 +991,56 @@ async function loadSupabase() {
   }));
 
   btnDeal.addEventListener('click', () => act(async () => {
-    if (!isHost || !room || room.phase === 'playing') return;
-    if (room.phase === 'betting') {
-      const bettors = playersOf().filter(([, p]) => (p.bet || 0) > 0 && p.bankroll >= p.bet);
-      if (!bettors.length) return;
-      // deal: only seats with chips in the circle are dealt in
-      room.round = (room.round || 0) + 1;
-      const deck = createDeck();
-      let seq = 0;
-      const give = () => { const c = deck.pop(); c.id = myRoom + '-' + room.round + '-' + (seq++); return c; };
-      room.hands = {};
-      let delay = 0;
-      for (const [pid, p] of bettors) {
-        room.hands[pid] = [give(), give()];
-        p.bankroll -= p.bet;
-        p.net = null;
-        dealDelay.set(room.hands[pid][0].id, delay); delay += 0.16;
-        dealDelay.set(room.hands[pid][1].id, delay); delay += 0.16;
-      }
-      room.deck = deck;
-      room.dealer = [give(), give()];
-      dealDelay.set(room.dealer[0].id, delay); delay += 0.16;
-      dealDelay.set(room.dealer[1].id, delay);
-
-      const dealerBJ = isTwoCard21(room.dealer);
-      room.dealerBJ = dealerBJ;
-      if (dealerBJ) {
-        settle(room);
-      } else {
-        room.phase = 'playing';
-        for (const [pid] of bettors) {
-          room.players[pid].status = isTwoCard21(room.hands[pid]) ? 'blackjack' : 'playing';
+    if (!isHost || !room) return;
+    await updateRoom(r => {
+      if (r.phase === 'betting') {
+        const bettors = Object.entries(r.players || {}).filter(([, p]) => (p.bet || 0) > 0 && p.bankroll >= p.bet);
+        if (!bettors.length) return;
+        // deal: only seats with chips in the circle are dealt in
+        r.round = (r.round || 0) + 1;
+        const deck = createDeck();
+        let seq = 0;
+        const give = () => { const c = deck.pop(); c.id = myRoom + '-' + r.round + '-' + (seq++); return c; };
+        r.hands = {};
+        let delay = 0;
+        for (const [pid, p] of bettors) {
+          r.hands[pid] = [give(), give()];
+          p.bankroll -= p.bet;
+          p.net = null;
+          dealDelay.set(r.hands[pid][0].id, delay); delay += 0.16;
+          dealDelay.set(r.hands[pid][1].id, delay); delay += 0.16;
         }
-        const first = bettors.find(([pid]) => room.players[pid].status === 'playing');
-        if (!first) { settle(room); }
-        else room.currentTurn = first[0];
+        r.deck = deck;
+        r.dealer = [give(), give()];
+        dealDelay.set(r.dealer[0].id, delay); delay += 0.16;
+        dealDelay.set(r.dealer[1].id, delay);
+
+        const dealerBJ = isTwoCard21(r.dealer);
+        r.dealerBJ = dealerBJ;
+        if (dealerBJ) {
+          settle(r);
+        } else {
+          r.phase = 'playing';
+          for (const [pid] of bettors) {
+            r.players[pid].status = isTwoCard21(r.hands[pid]) ? 'blackjack' : 'playing';
+          }
+          const first = bettors.find(([pid]) => r.players[pid].status === 'playing');
+          if (!first) { settle(r); }
+          else r.currentTurn = first[0];
+        }
+      } else if (r.phase === 'settled') {
+        // next round
+        r.phase = 'betting';
+        r.hands = {};
+        r.dealer = [];
+        r.dealerBJ = false;
+        r.currentTurn = null;
+        r.deck = createDeck();
+        for (const [, p] of Object.entries(r.players || {})) { p.bet = 0; p.status = p.bankroll < MIN_CHIP ? 'broke' : 'waiting'; p.net = null; }
+        for (const [, el] of handEls) el.querySelector('.cards').innerHTML = '';
+        resetCards();
       }
-      await push(room);
-    } else if (room.phase === 'settled') {
-      // next round
-      room.phase = 'betting';
-      room.hands = {};
-      room.dealer = [];
-      room.dealerBJ = false;
-      room.currentTurn = null;
-      room.deck = createDeck();
-      for (const [, p] of playersOf()) { p.bet = 0; p.status = p.bankroll < MIN_CHIP ? 'broke' : 'waiting'; p.net = null; }
-      for (const [, el] of handEls) el.querySelector('.cards').innerHTML = '';
-      resetCards();
-      await push(room);
-    }
+    });
   }));
 
   function settle(r) {
@@ -1059,12 +1063,6 @@ async function loadSupabase() {
       p.net = ret - p.bet;
       p.bankroll += ret;
     }
-  }
-
-  function push(r) {
-    // keep the flip of the hole card visible for a beat
-    return client.from('rooms').update({ state: r, updated_at: new Date().toISOString() }).eq('code', myRoom)
-      .then(({ error }) => { if (error) setBar('err', 'Sync failed: ' + error.message); else applyState(r); });
   }
 
   btnHit.addEventListener('click', () => act(async () => {
