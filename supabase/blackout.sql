@@ -1,22 +1,27 @@
 -- ============================================================
--- BLACKOUT server-side dealer (v2, fixed)
--- The deck and the dealer's hole card live in room_secrets,
--- which clients can NEVER read (revoke + RLS deny-all).
--- All game actions run inside SECURITY DEFINER RPCs that lock
--- the room row, so two players can never clobber each other.
--- Every RPC returns only the PUBLIC state.
+-- BLACKOUT server-side dealer (v3: per-player card privacy)
+--  • Deck, dealer hole card AND every player's hand live in
+--    room_secrets — clients can NEVER read that table
+--    (revoke + RLS deny-all).
+--  • All actions run inside SECURITY DEFINER RPCs that lock the
+--    room row, so two players can never clobber each other.
+--  • Every RPC returns the PUBLIC state + the CALLER's own hand
+--    only. Other players appear as face-down cards (count) plus
+--    their running total, like reading the table.
 -- ============================================================
 
 -- ---------- secrets table ----------
 create table if not exists public.room_secrets (
   code text primary key references public.rooms(code) on delete cascade,
-  secret jsonb not null default '{"deck": [], "dealer": []}'::jsonb
+  secret jsonb not null default '{"deck": [], "dealer": [], "hands": {}}'::jsonb
 );
 alter table public.room_secrets enable row level security;
 revoke all on public.room_secrets from anon, authenticated;
 -- (no policies: clients are denied; SECURITY DEFINER functions bypass)
 
-drop function if exists public.bj_draw(inout jsonb, text);
+-- clients may read rooms (for realtime) but never write — the house writes
+revoke insert, update, delete on public.rooms from anon, authenticated;
+
 drop function if exists public.bj_value(jsonb);
 drop function if exists public.bj_fresh_deck();
 drop function if exists public.bj_advance(jsonb, jsonb);
@@ -30,6 +35,7 @@ drop function if exists public.blackout_hit(text, text);
 drop function if exists public.blackout_stand(text, text);
 drop function if exists public.blackout_restart(text, text);
 drop function if exists public.blackout_leave(text, text);
+drop function if exists public.blackout_state(text, text);
 
 -- ---------- hand value helper ----------
 create or replace function public.bj_value(cards jsonb)
@@ -81,7 +87,7 @@ begin
   from_i := coalesce(array_position(seats, o_state->>'currentTurn'), 0);
   for i in from_i + 1 .. coalesce(array_length(seats, 1), 0) loop
     if (o_state->'players'->seats[i]->>'status') = 'playing' then
-      o_state := bj_set(o_state, '{currentTurn}', to_jsonb(seats[i]));
+      o_state := jsonb_set(o_state, '{currentTurn}', to_jsonb(seats[i]));
       return;                       -- next player's turn
     end if;
   end loop;
@@ -91,18 +97,18 @@ begin
     dv := bj_value(o_secret->'dealer');
     exit when (dv->>'total')::int >= 17 or jsonb_array_length(o_secret->'deck') = 0;
     idx := jsonb_array_length(o_secret->'deck') - 1;
-    card := bj_set(o_secret->'deck'->idx, '{id}', to_jsonb(o_state->>'code' || '-d' || jsonb_array_length(o_secret->'dealer')));
-    o_secret := bj_set(o_secret, '{dealer}', (o_secret->'dealer') || jsonb_build_array(card));
-    o_secret := bj_set(o_secret, '{deck}', (o_secret->'deck') - idx);
+    card := jsonb_set(o_secret->'deck'->idx, '{id}', to_jsonb(o_state->>'code' || '-d' || jsonb_array_length(o_secret->'dealer')));
+    o_secret := jsonb_set(o_secret, '{dealer}', (o_secret->'dealer') || jsonb_build_array(card));
+    o_secret := jsonb_set(o_secret, '{deck}', (o_secret->'deck') - idx);
   end loop;
 
   -- reveal the house hand and settle every dealt seat
-  o_state := bj_set(o_state, '{dealer}', o_secret->'dealer');
+  o_state := jsonb_set(o_state, '{dealer}', o_secret->'dealer');
   dv := bj_value(o_secret->'dealer');
-  for pid in select k from jsonb_each(o_state->'hands') as e(k, v) loop
+  for pid in select k from jsonb_each(o_secret->'hands') as e(k, v) loop
     p := o_state->'players'->pid;
     if p is null then continue; end if;
-    hv := bj_value(o_state->'hands'->pid);
+    hv := bj_value(o_secret->'hands'->pid);
     natural_b := (p->>'status') = 'blackjack';
     ret := 0;
     if natural_b and (o_state->'dealerBJ')::bool then
@@ -125,8 +131,8 @@ begin
     o_state := bj_set(o_state, '{players,'||pid||',bankroll}', to_jsonb((p->>'bankroll')::numeric + ret));
   end loop;
 
-  o_state := bj_set(o_state, '{phase}', '"settled"');
-  o_state := bj_set(o_state, '{currentTurn}', 'null'::jsonb);
+  o_state := jsonb_set(o_state, '{phase}', '"settled"');
+  o_state := jsonb_set(o_state, '{currentTurn}', 'null'::jsonb);
 end $$;
 
 -- ---------- shared persistence ----------
@@ -134,6 +140,12 @@ create or replace function public.bj_save(p_code text, st jsonb, sec jsonb)
 returns void language sql volatile as $$
   update public.room_secrets set secret = sec where code = p_code;
   update public.rooms set state = st, updated_at = now() where code = p_code;
+$$;
+
+-- ---------- response wrapper: public state + the caller's own hand ----------
+create or replace function public.bj_reply(st jsonb, sec jsonb, p_player text)
+returns jsonb language sql immutable as $$
+  select st || jsonb_build_object('myHand', coalesce(sec->'hands'->p_player, '[]'::jsonb));
 $$;
 
 -- ============================================================
@@ -152,14 +164,15 @@ begin
     'seats', jsonb_build_array(p_player),
     'players', jsonb_build_object(p_player, jsonb_build_object(
       'name', left(coalesce(nullif(trim(p_name), ''), 'Player'), 14), 'isHost', true,
-      'bankroll', 1000, 'bet', 0, 'status', 'waiting', 'net', null)),
-    'hands', jsonb_build_object(), 'currentTurn', null,
+      'bankroll', 1000, 'bet', 0, 'status', 'waiting', 'net', null,
+      'handCount', 0, 'handTotal', null)),
+    'currentTurn', null,
     'dealerBJ', false, 'cardsLeft', 52, 'dealerUp', null, 'holeId', null, 'dealerCount', 0
   );
-  sec := jsonb_build_object('deck', public.bj_fresh_deck(), 'dealer', '[]'::jsonb, 'round', 0);
+  sec := jsonb_build_object('deck', public.bj_fresh_deck(), 'dealer', '[]'::jsonb, 'hands', '{}'::jsonb, 'round', 0);
   insert into public.rooms (code, state) values (p_code, st);
   insert into public.room_secrets (code, secret) values (p_code, sec);
-  return st;
+  return public.bj_reply(st, sec, p_player);
 end $$;
 
 create or replace function public.blackout_join(p_code text, p_player text, p_name text)
@@ -170,17 +183,17 @@ begin
   if st is null then return jsonb_build_object('error', 'no table with that code'); end if;
   select secret into sec from public.room_secrets where code = p_code;
   if jsonb_array_length(st->'seats') >= 6 then return jsonb_build_object('error', 'that table is full (6 seats)'); end if;
-  if (st->'players'->p_player) is not null then return st; end if;
+  if (st->'players'->p_player) is not null then return public.bj_reply(st, sec, p_player); end if;
 
-  st := bj_set(st, '{seats}', (st->'seats') || jsonb_build_array(p_player));
-  st := bj_set(st, '{players}',
+  st := jsonb_set(st, '{seats}', (st->'seats') || jsonb_build_array(p_player));
+  st := jsonb_set(st, '{players}',
     jsonb_set(st->'players', ARRAY[p_player], jsonb_build_object(
       'name', left(coalesce(nullif(trim(p_name), ''), 'Player'), 14), 'isHost', false,
       'bankroll', 1000, 'bet', 0,
       'status', case when st->>'phase' = 'betting' then 'waiting' else 'watching' end,
-      'net', null)));
+      'net', null, 'handCount', 0, 'handTotal', null)));
   perform public.bj_save(p_code, st, sec);
-  return st;
+  return public.bj_reply(st, sec, p_player);
 end $$;
 
 create or replace function public.blackout_bet(p_code text, p_player text, p_amount int)
@@ -200,7 +213,7 @@ begin
 
   st := bj_set(st, '{players,'||p_player||',bet}', to_jsonb(cur + p_amount));
   perform public.bj_save(p_code, st, sec);
-  return st;
+  return public.bj_reply(st, sec, p_player);
 end $$;
 
 create or replace function public.blackout_clear(p_code text, p_player text)
@@ -210,16 +223,16 @@ begin
   select state into st from public.rooms where code = p_code for update;
   if st is null then return jsonb_build_object('error', 'room not found'); end if;
   select secret into sec from public.room_secrets where code = p_code;
-  if st->>'phase' <> 'betting' then return st; end if;
+  if st->>'phase' <> 'betting' then return public.bj_reply(st, sec, p_player); end if;
   st := bj_set(st, '{players,'||p_player||',bet}', to_jsonb(0));
   perform public.bj_save(p_code, st, sec);
-  return st;
+  return public.bj_reply(st, sec, p_player);
 end $$;
 
 create or replace function public.blackout_deal(p_code text, p_player text)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare st jsonb; sec jsonb; me jsonb;
-  seat text; p jsonb; seq int := 0; idx int; card jsonb; hole jsonb;
+  seat text; p jsonb; seq int := 0; idx int; card jsonb; hole jsonb; hv jsonb;
   bettors text[] := '{}'; dealer_natural bool; any_playing bool := false;
 begin
   select state into st from public.rooms where code = p_code for update;
@@ -239,44 +252,46 @@ begin
     end loop;
     if array_length(bettors, 1) is null then return jsonb_build_object('error', 'no bets on the table'); end if;
 
-    st := bj_set(st, '{round}', to_jsonb(((st->>'round')::int + 1)));
-    sec := jsonb_build_object('deck', public.bj_fresh_deck(), 'dealer', '[]'::jsonb, 'round', st->'round');
-    st := bj_set(st, '{hands}', '{}'::jsonb);
+    st := jsonb_set(st, '{round}', to_jsonb(((st->>'round')::int + 1)));
+    sec := jsonb_build_object('deck', public.bj_fresh_deck(), 'dealer', '[]'::jsonb, 'hands', '{}'::jsonb, 'round', st->'round');
 
     foreach seat in array bettors loop
       p := st->'players'->seat;
       st := bj_set(st, '{players,'||seat||',bankroll}', to_jsonb((p->>'bankroll')::numeric - (p->>'bet')::numeric));
       st := bj_set(st, '{players,'||seat||',net}', 'null'::jsonb);
       idx := jsonb_array_length(sec->'deck') - 1;
-      card := bj_set(sec->'deck'->idx, '{id}', to_jsonb(p_code || '-' || (st->>'round') || '-' || seq)); seq := seq + 1;
-      sec := bj_set(sec, '{deck}', (sec->'deck') - idx);
-      st := bj_set(st, '{hands,'||seat||'}', jsonb_build_array(card));
+      card := jsonb_set(sec->'deck'->idx, '{id}', to_jsonb(p_code || '-' || (st->>'round') || '-' || seq)); seq := seq + 1;
+      sec := jsonb_set(sec, '{deck}', (sec->'deck') - idx);
+      sec := bj_set(sec, '{hands,'||seat||'}', jsonb_build_array(card));
       idx := jsonb_array_length(sec->'deck') - 1;
-      card := bj_set(sec->'deck'->idx, '{id}', to_jsonb(p_code || '-' || (st->>'round') || '-' || seq)); seq := seq + 1;
-      sec := bj_set(sec, '{deck}', (sec->'deck') - idx);
-      st := bj_set(st, '{hands,'||seat||'}', (st->'hands'->seat) || jsonb_build_array(card));
+      card := jsonb_set(sec->'deck'->idx, '{id}', to_jsonb(p_code || '-' || (st->>'round') || '-' || seq)); seq := seq + 1;
+      sec := jsonb_set(sec, '{deck}', (sec->'deck') - idx);
+      sec := bj_set(sec, '{hands,'||seat||'}', (sec->'hands'->seat) || jsonb_build_array(card));
+      hv := public.bj_value(sec->'hands'->seat);
+      st := bj_set(st, '{players,'||seat||',handCount}', to_jsonb(2));
+      st := bj_set(st, '{players,'||seat||',handTotal}', to_jsonb((hv->>'total')::int));
     end loop;
 
     idx := jsonb_array_length(sec->'deck') - 1;
-    card := bj_set(sec->'deck'->idx, '{id}', to_jsonb(p_code || '-' || (st->>'round') || '-up'));
-    sec := bj_set(sec, '{deck}', (sec->'deck') - idx);
-    st := bj_set(st, '{dealerUp}', to_jsonb(card));
+    card := jsonb_set(sec->'deck'->idx, '{id}', to_jsonb(p_code || '-' || (st->>'round') || '-up'));
+    sec := jsonb_set(sec, '{deck}', (sec->'deck') - idx);
+    st := jsonb_set(st, '{dealerUp}', to_jsonb(card));
     idx := jsonb_array_length(sec->'deck') - 1;
-    hole := bj_set(sec->'deck'->idx, '{id}', to_jsonb(p_code || '-' || (st->>'round') || '-hole'));
-    sec := bj_set(sec, '{deck}', (sec->'deck') - idx);
-    sec := bj_set(sec, '{dealer}', jsonb_build_array(card, hole));
+    hole := jsonb_set(sec->'deck'->idx, '{id}', to_jsonb(p_code || '-' || (st->>'round') || '-hole'));
+    sec := jsonb_set(sec, '{deck}', (sec->'deck') - idx);
+    sec := jsonb_set(sec, '{dealer}', jsonb_build_array(card, hole));
 
-    st := bj_set(st, '{holeId}', to_jsonb(hole->>'id'));
-    st := bj_set(st, '{dealerCount}', to_jsonb(2));
-    st := bj_set(st, '{cardsLeft}', to_jsonb(jsonb_array_length(sec->'deck')));
+    st := jsonb_set(st, '{holeId}', to_jsonb(hole->>'id'));
+    st := jsonb_set(st, '{dealerCount}', to_jsonb(2));
+    st := jsonb_set(st, '{cardsLeft}', to_jsonb(jsonb_array_length(sec->'deck')));
     st := st - 'dealer';
 
     dealer_natural := ((public.bj_value(sec->'dealer'))->>'total')::int = 21;
-    st := bj_set(st, '{dealerBJ}', to_jsonb(dealer_natural));
-    st := bj_set(st, '{phase}', '"playing"');
+    st := jsonb_set(st, '{dealerBJ}', to_jsonb(dealer_natural));
+    st := jsonb_set(st, '{phase}', '"playing"');
 
     foreach seat in array bettors loop
-      if ((public.bj_value(st->'hands'->seat))->>'total')::int = 21 then
+      if ((public.bj_value(sec->'hands'->seat))->>'total')::int = 21 then
         st := bj_set(st, '{players,'||seat||',status}', '"blackjack"');
       else
         st := bj_set(st, '{players,'||seat||',status}', '"playing"');
@@ -289,7 +304,7 @@ begin
     else
       foreach seat in array bettors loop
         if (st->'players'->seat->>'status') = 'playing' then
-          st := bj_set(st, '{currentTurn}', to_jsonb(seat));
+          st := jsonb_set(st, '{currentTurn}', to_jsonb(seat));
           exit;
         end if;
       end loop;
@@ -297,21 +312,22 @@ begin
 
   elsif st->>'phase' = 'settled' then
     -- next round
-    st := bj_set(st, '{phase}', '"betting"');
-    st := bj_set(st, '{hands}', '{}'::jsonb);
-    st := bj_set(st, '{currentTurn}', 'null'::jsonb);
-    st := bj_set(st, '{dealerBJ}', 'false'::jsonb);
-    st := bj_set(st, '{cardsLeft}', to_jsonb(52));
-    st := bj_set(st, '{dealerUp}', 'null'::jsonb);
-    st := bj_set(st, '{holeId}', 'null'::jsonb);
-    st := bj_set(st, '{dealerCount}', to_jsonb(0));
+    st := jsonb_set(st, '{phase}', '"betting"');
+    st := jsonb_set(st, '{currentTurn}', 'null'::jsonb);
+    st := jsonb_set(st, '{dealerBJ}', 'false'::jsonb);
+    st := jsonb_set(st, '{cardsLeft}', to_jsonb(52));
+    st := jsonb_set(st, '{dealerUp}', 'null'::jsonb);
+    st := jsonb_set(st, '{holeId}', 'null'::jsonb);
+    st := jsonb_set(st, '{dealerCount}', to_jsonb(0));
     st := st - 'dealer';
-    sec := jsonb_build_object('deck', public.bj_fresh_deck(), 'dealer', '[]'::jsonb, 'round', st->'round');
+    sec := jsonb_build_object('deck', public.bj_fresh_deck(), 'dealer', '[]'::jsonb, 'hands', '{}'::jsonb, 'round', st->'round');
     for seat in select s from jsonb_array_elements_text(st->'seats') as s(s) loop
       p := st->'players'->seat;
       if p is not null then
         st := bj_set(st, '{players,'||seat||',bet}', to_jsonb(0));
         st := bj_set(st, '{players,'||seat||',net}', 'null'::jsonb);
+        st := bj_set(st, '{players,'||seat||',handCount}', to_jsonb(0));
+        st := bj_set(st, '{players,'||seat||',handTotal}', 'null'::jsonb);
         st := bj_set(st, '{players,'||seat||',status}',
           to_jsonb(case when (p->>'bankroll')::int < 5 then 'broke' else 'waiting' end));
       end if;
@@ -321,7 +337,7 @@ begin
   end if;
 
   perform public.bj_save(p_code, st, sec);
-  return st;
+  return public.bj_reply(st, sec, p_player);
 end $$;
 
 create or replace function public.blackout_hit(p_code text, p_player text)
@@ -339,14 +355,17 @@ begin
   if jsonb_array_length(sec->'deck') = 0 then return jsonb_build_object('error', 'the shoe is empty'); end if;
 
   idx := jsonb_array_length(sec->'deck') - 1;
-  st := bj_set(st, '{hands,'||p_player||'}',
-    (st->'hands'->p_player) || jsonb_build_array(
-      bj_set(sec->'deck'->idx, '{id}',
-        to_jsonb(p_code || '-' || (st->>'round') || '-' || p_player || '-' || jsonb_array_length(st->'hands'->p_player)))));
-  sec := bj_set(sec, '{deck}', (sec->'deck') - idx);
-  st := bj_set(st, '{cardsLeft}', to_jsonb(jsonb_array_length(sec->'deck')));
+  sec := bj_set(sec, '{hands,'||p_player||'}',
+    (sec->'hands'->p_player) || jsonb_build_array(
+      jsonb_set(sec->'deck'->idx, '{id}',
+        to_jsonb(p_code || '-' || (st->>'round') || '-' || p_player || '-' || jsonb_array_length(sec->'hands'->p_player)))));
+  sec := jsonb_set(sec, '{deck}', (sec->'deck') - idx);
+  st := jsonb_set(st, '{cardsLeft}', to_jsonb(jsonb_array_length(sec->'deck')));
 
-  hv := public.bj_value(st->'hands'->p_player);
+  hv := public.bj_value(sec->'hands'->p_player);
+  st := bj_set(st, '{players,'||p_player||',handCount}', to_jsonb(jsonb_array_length(sec->'hands'->p_player)));
+  st := bj_set(st, '{players,'||p_player||',handTotal}', to_jsonb((hv->>'total')::int));
+
   if (hv->>'bust')::bool then
     st := bj_set(st, '{players,'||p_player||',status}', '"bust"');
     select * from public.bj_advance(st, sec) into st, sec;
@@ -356,7 +375,7 @@ begin
   end if;
 
   perform public.bj_save(p_code, st, sec);
-  return st;
+  return public.bj_reply(st, sec, p_player);
 end $$;
 
 create or replace function public.blackout_stand(p_code text, p_player text)
@@ -375,7 +394,7 @@ begin
   st := bj_set(st, '{players,'||p_player||',status}', '"stand"');
   select * from public.bj_advance(st, sec) into st, sec;
   perform public.bj_save(p_code, st, sec);
-  return st;
+  return public.bj_reply(st, sec, p_player);
 end $$;
 
 create or replace function public.blackout_restart(p_code text, p_player text)
@@ -387,14 +406,14 @@ begin
   select secret into sec from public.room_secrets where code = p_code;
   me := st->'players'->p_player;
   if me is null then return jsonb_build_object('error', 'take a seat first'); end if;
-  if (me->>'bankroll')::int >= 5 then return st; end if;
+  if (me->>'bankroll')::int >= 5 then return public.bj_reply(st, sec, p_player); end if;
 
   st := bj_set(st, '{players,'||p_player||',bankroll}', to_jsonb(1000));
   st := bj_set(st, '{players,'||p_player||',status}', '"waiting"');
   st := bj_set(st, '{players,'||p_player||',bet}', to_jsonb(0));
   st := bj_set(st, '{players,'||p_player||',net}', 'null'::jsonb);
   perform public.bj_save(p_code, st, sec);
-  return st;
+  return public.bj_reply(st, sec, p_player);
 end $$;
 
 create or replace function public.blackout_leave(p_code text, p_player text)
@@ -405,13 +424,13 @@ begin
   select state into st from public.rooms where code = p_code for update;
   if st is null then return jsonb_build_object('error', 'room not found'); end if;
   select secret into sec from public.room_secrets where code = p_code;
-  if (st->'players'->p_player) is null then return st; end if;
+  if (st->'players'->p_player) is null then return public.bj_reply(st, sec, p_player); end if;
 
   was_turn := (st->>'currentTurn') = p_player;
   was_host := coalesce((st->'players'->p_player->>'isHost')::bool, false);
 
-  st := bj_set(st, '{players}', (st->'players') - p_player);
-  st := bj_set(st, '{hands}', coalesce((st->'hands') - p_player, '{}'::jsonb));
+  st := jsonb_set(st, '{players}', (st->'players') - p_player);
+  sec := jsonb_set(sec, '{hands}', coalesce((sec->'hands') - p_player, '{}'::jsonb));
 
   for seat in select s from jsonb_array_elements_text(st->'seats') as s(s) loop
     if seat <> p_player and (st->'players'->seat) is not null then
@@ -419,7 +438,7 @@ begin
       if next_host is null then next_host := seat; end if;
     end if;
   end loop;
-  st := bj_set(st, '{seats}', to_jsonb(seats));
+  st := jsonb_set(st, '{seats}', to_jsonb(seats));
 
   if array_length(seats, 1) is null then
     delete from public.room_secrets where code = p_code;
@@ -432,14 +451,25 @@ begin
   end if;
 
   if (st->>'currentTurn') = p_player or (st->>'currentTurn') is not null and (st->'players'->(st->>'currentTurn')) is null then
-    st := bj_set(st, '{currentTurn}', 'null'::jsonb);
+    st := jsonb_set(st, '{currentTurn}', 'null'::jsonb);
     if was_turn and st->>'phase' = 'playing' then
       select * from public.bj_advance(st, sec) into st, sec;
     end if;
   end if;
 
   perform public.bj_save(p_code, st, sec);
-  return st;
+  return public.bj_reply(st, sec, p_player);
+end $$;
+
+-- initial load: public state + the caller's own hand
+create or replace function public.blackout_state(p_code text, p_player text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare st jsonb; sec jsonb;
+begin
+  select state into st from public.rooms where code = p_code;
+  if st is null then return jsonb_build_object('error', 'no table with that code'); end if;
+  select secret into sec from public.room_secrets where code = p_code;
+  return public.bj_reply(st, coalesce(sec, '{"hands":{}}'::jsonb), p_player);
 end $$;
 
 -- ============================================================
@@ -454,5 +484,6 @@ grant execute on function
   public.blackout_hit(text, text),
   public.blackout_stand(text, text),
   public.blackout_restart(text, text),
-  public.blackout_leave(text, text)
+  public.blackout_leave(text, text),
+  public.blackout_state(text, text)
 to anon, authenticated;

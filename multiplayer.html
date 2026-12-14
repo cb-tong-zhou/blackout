@@ -743,7 +743,8 @@ async function loadSupabase() {
 
   let client = null;
   let myId = null, myRoom = null, channel = null;
-  let room = null;                 // the shared state object from the DB
+  let room = null;                 // the shared PUBLIC state from the DB
+  let myHand = [];                 // only the caller's own cards (from RPC replies)
   let busy = false, epoch = 0;
 
   const playersOf = () => Object.entries((room && room.players) || {});
@@ -751,8 +752,9 @@ async function loadSupabase() {
 
   async function fetchRoom(retries) {
     for (let i = 0; i < (retries || 1); i++) {
-      const { data, error } = await client.from('rooms').select('state').eq('code', myRoom).maybeSingle();
-      if (!error && data) return data.state;
+      // initial load also goes through the house: public state + our own hand
+      const { data, error } = await client.rpc('blackout_state', { p_code: myRoom, p_player: myId });
+      if (!error && data && !data.error) return data;
       await sleep(400);
     }
     return null;
@@ -827,14 +829,21 @@ async function loadSupabase() {
       el.classList.toggle('out', p.status === 'broke');
       el.querySelector('.hand-name').innerHTML = esc(p.name || 'Player') + (p.isHost ? ' · host' : '') + (pid === myId ? ' (you)' : '');
 
-      const cards = (room.hands && room.hands[pid]) || [];
-      syncCards(el.querySelector('.cards'), cards, () => false);
+      // Card privacy: we only ever hold our own hand. Everyone else is
+      // rendered as face-down cards (count) plus their running total.
+      const mine = pid === myId;
+      const cards = mine ? myHand : Array.from({ length: p.handCount || 0 }, (_, i) => ({ id: pid + '-c' + i, rank: '?', suit: '?' }));
+      syncCards(el.querySelector('.cards'), cards, (c) => c.rank === '?');
       const total = el.querySelector('.total');
-      if (cards.length) {
+      if (mine && cards.length) {
         const lab = labelFor(cards, room.phase);
         total.hidden = false;
         total.textContent = lab.text;
         total.className = 'pill total ' + lab.cls;
+      } else if (!mine && p.handTotal != null) {
+        total.hidden = false;
+        total.textContent = String(p.handTotal);
+        total.className = 'pill total';
       } else { total.hidden = true; }
       el.querySelector('.bet').textContent = p.bet > 0 ? fmt(p.bet) : '';
 
@@ -871,7 +880,7 @@ async function loadSupabase() {
       }
       case 'settled': {
         if (!me) return '';
-        if (!(room.hands && room.hands[myId])) return 'You sat that hand out. Chips in the circle for the next one.';
+        if (!myHand.length) return 'You sat that hand out. Chips in the circle for the next one.';
         const parts = [];
         if (room.dealerBJ) parts.push('The house has blackjack.');
         if (me.net > 0) parts.push(`You win <strong>${fmt(me.net)}</strong>.`);
@@ -915,6 +924,9 @@ async function loadSupabase() {
 
   let seenCards = new Set(), lastAnimRound = -1;
   function applyState(r) {
+    // the house slips our own hand into the reply; realtime updates don't carry it
+    if (Object.prototype.hasOwnProperty.call(r, 'myHand')) myHand = r.myHand || [];
+    if (r.phase === 'betting') myHand = [];
     room = r;
     // schedule the deal-in animation for cards first seen in this round
     if ((room.round || 0) !== lastAnimRound) { lastAnimRound = room.round || 0; seenCards = new Set(); dealDelay.clear(); }
@@ -924,7 +936,10 @@ async function loadSupabase() {
       seenCards.add(c.id);
       if (!reduceMotion) { dealDelay.set(c.id, delay); delay += 0.14; }
     };
-    for (const cards of Object.values(room.hands || {})) cards.forEach(visit);
+    for (const [pid, p] of playersOf()) {
+      if (pid === myId) { myHand.forEach(visit); continue; }
+      for (let i = 0; i < (p.handCount || 0); i++) visit({ id: pid + '-c' + i, rank: '?', suit: '?' });
+    }
     (room.dealer || []).forEach(visit);
     if (room.dealerUp) visit(room.dealerUp);
     render();
@@ -978,7 +993,7 @@ async function loadSupabase() {
       try { await client.rpc('blackout_leave', { p_code: myRoom, p_player: myId }); } catch (e) { /* best effort */ }
     }
     if (channel && client) { client.removeChannel(channel); channel = null; }
-    myRoom = null; room = null;
+    myRoom = null; room = null; myHand = [];
     resetCards();
     handEls.forEach(el => el.remove()); handEls.clear();
     setMode('menu');
@@ -1074,7 +1089,7 @@ async function loadSupabase() {
         await sleep(800);
       }
       if (probeErr) throw new Error('database: ' + probeErr);
-      setBar('ok', 'Welcome to the underground (build 10). Take a seat.');
+      setBar('ok', 'Welcome to the underground (build 11). Take a seat.');
       setTimeout(() => { bar.hidden = true; }, 3500);
       btnCreate.disabled = false;
       btnJoin.disabled = false;
