@@ -372,14 +372,8 @@ async function loadSupabase() {
     return { total, soft: aces > 0 && total <= 21, bust: total > 21 };
   }
   const isTwoCard21 = (cards) => cards.length === 2 && handValue(cards).total === 21;
-  function createDeck() {
-    const ranks = ['A','2','3','4','5','6','7','8','9','10','J','Q','K'];
-    const suits = ['♠','♥','♦','♣'];
-    const d = [];
-    for (const s of suits) for (const r of ranks) d.push({ rank: r, suit: s });
-    for (let i = d.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [d[i], d[j]] = [d[j], d[i]]; }
-    return d;
-  }
+  /* The deck lives on the server now — cards are shuffled and dealt by the
+     house (Postgres RPCs). The client never sees the deck or the hole card. */
 
   /* =================== the room (canvas) =================== */
   const stage = $('stage');
@@ -687,14 +681,18 @@ async function loadSupabase() {
   const cardName = (c) => (RANK_NAMES[c.rank] || c.rank) + ' of ' + SUIT_NAMES[c.suit];
   const cardEls = new Map();
   const dealDelay = new Map();
-  let dealSeq = 0;
 
+  function cardFaceHTML(card) {
+    return `<div class="inner"><div class="face"><span class="corner"><b>${card.rank}</b><i>${card.suit}</i></span><span class="pip">${card.suit}</span><span class="corner br"><b>${card.rank}</b><i>${card.suit}</i></span></div><div class="back"></div></div>`;
+  }
   function makeCardEl(card, down) {
     const d = document.createElement('div');
     d.className = 'card' + (card.suit === '♥' || card.suit === '♦' ? ' red' : '');
     d.dataset.id = card.id;
+    d.dataset.rank = card.rank;
+    d.dataset.suit = card.suit;
     d.setAttribute('role', 'img');
-    d.innerHTML = `<div class="inner"><div class="face"><span class="corner"><b>${card.rank}</b><i>${card.suit}</i></span><span class="pip">${card.suit}</span><span class="corner br"><b>${card.rank}</b><i>${card.suit}</i></span></div><div class="back"></div></div>`;
+    d.innerHTML = cardFaceHTML(card);
     setDown(d, card, down);
     return d;
   }
@@ -712,6 +710,12 @@ async function loadSupabase() {
         if (dealDelay.has(c.id)) { d.classList.add('enter'); d.style.setProperty('--d', dealDelay.get(c.id) + 's'); d.addEventListener('animationend', () => d.classList.remove('enter'), { once: true }); }
         if (reduceMotion) d.classList.remove('enter');
       } else {
+        // a face-down placeholder can be revealed in place with real data (hole-card flip)
+        if (d.dataset.rank !== String(c.rank) || d.dataset.suit !== String(c.suit)) {
+          d.dataset.rank = c.rank; d.dataset.suit = c.suit;
+          d.classList.toggle('red', c.suit === '♥' || c.suit === '♦');
+          d.innerHTML = cardFaceHTML(c);
+        }
         setDown(d, c, down);
       }
       return d;
@@ -738,7 +742,7 @@ async function loadSupabase() {
   const btnLeave = $('btn-leave');
 
   let client = null;
-  let myId = null, myRoom = null, isHost = false, channel = null;
+  let myId = null, myRoom = null, channel = null;
   let room = null;                 // the shared state object from the DB
   let busy = false, epoch = 0;
 
@@ -753,24 +757,18 @@ async function loadSupabase() {
     }
     return null;
   }
-  /** Atomic read-modify-write (CAS on version): two players acting at once
-   *  can no longer overwrite each other — the loser retries on fresh state. */
-  async function updateRoom(mutate) {
-    for (let attempt = 0; attempt < 6; attempt++) {
-      const { data, error } = await client.from('rooms').select('state,version').eq('code', myRoom).maybeSingle();
-      if (error || !data) { await sleep(300); continue; }
-      const r = data.state;
-      const v = data.version || 0;
-      mutate(r);
-      const { data: upd, error: uErr } = await client.from('rooms')
-        .update({ state: r, version: v + 1, updated_at: new Date().toISOString() })
-        .eq('code', myRoom).eq('version', v)
-        .select('code');
-      if (!uErr && upd && upd.length) { applyState(r); return r; }
-      await sleep(120 + Math.random() * 260);   // someone moved first: re-read and re-apply
-    }
-    setBar('err', 'The table is busy — try again in a moment.');
-    return null;
+  /** Every action goes through the house — a locked, server-side dealer.
+   *  The deck and the dealer's hole card never leave the database; the RPC
+   *  returns only the public state. Concurrent actions serialize on the
+   *  room row lock, so two players can never clobber each other. */
+  async function callAction(fn, params) {
+    const { data, error } = await client.rpc(fn, params);
+    if (error) { setBar('err', 'The house is busy — try again in a moment.'); render(); return null; }
+    if (data && data.error) { setBar('err', data.error); render(); return null; }
+    if (data && data.closed) { leaveTable(true); return null; }
+    if (data) applyState(data);
+    setTimeout(() => { if (!bar.className.includes('err')) bar.hidden = true; }, 2600);
+    return data;
   }
   function setBar(kind, text) {
     bar.className = 'netbar ' + kind;
@@ -788,12 +786,22 @@ async function loadSupabase() {
     return { text: (v.soft && v.total < 21 ? 'Soft ' : '') + v.total, cls: '' };
   }
 
+  function dealerPublicCards() {
+    // While the hand is live the house shows its up card plus face-down
+    // placeholders (the hole card's real identity stays on the server).
+    const out = [];
+    if (room.dealerUp) out.push(room.dealerUp);
+    const hidden = Math.max(0, (room.dealerCount || 0) - (room.dealerUp ? 1 : 0));
+    for (let i = 0; i < hidden; i++) out.push({ id: (room.holeId || (room.code + '-hole')) + (i ? '-' + i : ''), rank: '?', suit: '?' });
+    return out;
+  }
   function renderDealer() {
-    const cards = (room && room.dealer) || [];
-    syncCards(dealerCardsEl, cards, (c, i) => i === 1 && room.phase !== 'settled');
+    const revealed = room.phase === 'settled' && room.dealer && room.dealer.length;
+    const cards = revealed ? room.dealer : dealerPublicCards();
+    syncCards(dealerCardsEl, cards, (c) => c.rank === '?');
     if (!cards.length) { dealerTotal.hidden = true; return; }
-    const holeDown = room.phase !== 'settled';
-    const lab = holeDown ? { text: String(handValue([cards[0]]).total), cls: '' } : labelFor(cards, room.phase);
+    const lab = revealed ? labelFor(cards, room.phase)
+      : (room.dealerUp ? { text: String(handValue([room.dealerUp]).total), cls: '' } : { text: '—', cls: '' });
     dealerTotal.hidden = false;
     dealerTotal.textContent = lab.text;
     dealerTotal.className = 'pill ' + lab.cls;
@@ -851,8 +859,8 @@ async function loadSupabase() {
     switch (room.phase) {
       case 'betting':
         if (me && me.bankroll < MIN_CHIP) return 'You are out of chips.';
-        if ((me?.bet || 0) > 0) return `Bet <strong>${fmt(me.bet)}</strong> in the circle.${isHost ? ' Press Deal when the table is ready. Only seats with a bet are dealt in.' : ' The host deals when everyone is in.'}`;
-        return isHost
+        if ((me?.bet || 0) > 0) return `Bet <strong>${fmt(me.bet)}</strong> in the circle.${me.isHost ? ' Press Deal when the table is ready. Only seats with a bet are dealt in.' : ' The host deals when everyone is in.'}`;
+        return me.isHost
           ? 'Place your bet, then press <strong>Deal</strong>. Only seats with a bet are dealt in.'
           : 'Place your bet. The host deals when everyone is in.';
       case 'playing': {
@@ -863,6 +871,7 @@ async function loadSupabase() {
       }
       case 'settled': {
         if (!me) return '';
+        if (!(room.hands && room.hands[myId])) return 'You sat that hand out. Chips in the circle for the next one.';
         const parts = [];
         if (room.dealerBJ) parts.push('The house has blackjack.');
         if (me.net > 0) parts.push(`You win <strong>${fmt(me.net)}</strong>.`);
@@ -877,13 +886,14 @@ async function loadSupabase() {
   function renderPanels() {
     const p = room ? room.phase : 'betting';
     const me = room && room.players && room.players[myId];
+    const host = !!(me && me.isHost);
     const myTurn = p === 'playing' && room.currentTurn === myId;
     const settled = p === 'settled';
     const broke = me && me.bankroll < MIN_CHIP;
 
     panels.bet.hidden = !(p === 'betting' && !broke);
     panels.play.hidden = !myTurn;
-    panels.next.hidden = !(settled && isHost);
+    panels.next.hidden = !(settled && host);
     panels.broke.hidden = !broke;
 
     if (!panels.bet.hidden) {
@@ -892,8 +902,8 @@ async function loadSupabase() {
         c.disabled = busy || a > (me ? me.bankroll - (me.bet || 0) : 0);
       });
       btnClear.disabled = busy || !((me?.bet || 0) > 0);
-      btnDeal.disabled = busy || (isHost ? (!amIn(room) || !playersOf().some(([, pl]) => (pl.bet || 0) > 0)) : true);
-      btnDeal.textContent = isHost ? 'Deal' : 'Host deals';
+      btnDeal.disabled = busy || (host ? (!amIn(room) || !playersOf().some(([, pl]) => (pl.bet || 0) > 0)) : true);
+      btnDeal.textContent = host ? 'Deal' : 'Host deals';
       betAmount.textContent = fmt(me?.bet || 0);
     }
     if (!panels.play.hidden) {
@@ -903,16 +913,28 @@ async function loadSupabase() {
     btnNext.disabled = busy;
   }
 
+  let seenCards = new Set(), lastAnimRound = -1;
   function applyState(r) {
     room = r;
+    // schedule the deal-in animation for cards first seen in this round
+    if ((room.round || 0) !== lastAnimRound) { lastAnimRound = room.round || 0; seenCards = new Set(); dealDelay.clear(); }
+    let delay = 0;
+    const visit = (c) => {
+      if (!c || seenCards.has(c.id)) return;
+      seenCards.add(c.id);
+      if (!reduceMotion) { dealDelay.set(c.id, delay); delay += 0.14; }
+    };
+    for (const cards of Object.values(room.hands || {})) cards.forEach(visit);
+    (room.dealer || []).forEach(visit);
+    if (room.dealerUp) visit(room.dealerUp);
     render();
   }
 
   function render() {
     if (!room) return;
     bank.textContent = fmt(room.players?.[myId]?.bankroll ?? 0);
-    shoeCount.textContent = String(room.deck ? room.deck.length : 52);
-    shoeFill.style.width = (100 * (room.deck ? room.deck.length : 52) / 52) + '%';
+    shoeCount.textContent = String(room.cardsLeft != null ? room.cardsLeft : 52);
+    shoeFill.style.width = (100 * (room.cardsLeft != null ? room.cardsLeft : 52) / 52) + '%';
     renderDealer();
     renderPlayers();
     banner.innerHTML = '<span>' + bannerHTML() + '</span>';
@@ -926,8 +948,8 @@ async function loadSupabase() {
     tableUi.hidden = m !== 'table';
   }
 
-  async function enterRoom(code, asHost) {
-    myRoom = code; isHost = asHost;
+  async function enterRoom(code) {
+    myRoom = code;
     roomtag.textContent = code;
     resetCards();
     handEls.forEach(el => el.remove()); handEls.clear();
@@ -949,18 +971,14 @@ async function loadSupabase() {
     setTimeout(() => { if (!bar.className.includes('err')) bar.hidden = true; }, 3000);
   }
 
-  async function leaveTable() {
+  async function leaveTable(serverClosed) {
     epoch++;
     busy = false;
-    if (myRoom && amIn(room)) {
-      await updateRoom(r => {
-        delete r.players[myId];
-        if (r.hands) delete r.hands[myId];
-        if (r.currentTurn === myId) r.currentTurn = null;
-      });
+    if (!serverClosed && myRoom && client && amIn(room)) {
+      try { await client.rpc('blackout_leave', { p_code: myRoom, p_player: myId }); } catch (e) { /* best effort */ }
     }
-    if (channel) { client.removeChannel(channel); channel = null; }
-    myRoom = null; room = null; isHost = false;
+    if (channel && client) { client.removeChannel(channel); channel = null; }
+    myRoom = null; room = null;
     resetCards();
     handEls.forEach(el => el.remove()); handEls.clear();
     setMode('menu');
@@ -973,145 +991,29 @@ async function loadSupabase() {
     try { await fn(); } finally { if (e === epoch) { busy = false; render(); } }
   }
 
-  // 点击筹码：立即同步到房间（bankroll 在发牌时才扣）
-  chipBtns.forEach(c => c.addEventListener('click', () => act(async () => {
-    const a = +c.dataset.amount;
-    await updateRoom(r => {
-      const me = r.players[myId];
-      if (!me || r.phase !== 'betting') return;
-      if (a > me.bankroll - (me.bet || 0)) return;
-      me.bet = (me.bet || 0) + a;
-    });
-  })));
+  /* =================== actions (all through the house) =================== */
+  const rpc = (fn, params) => act(() => callAction(fn, params));
 
-  btnClear.addEventListener('click', () => act(async () => {
-    await updateRoom(r => {
-      const me = r.players[myId];
-      if (me && r.phase === 'betting') me.bet = 0;
-    });
-  }));
+  // 点击筹码：下注立即由服务器入账（bankroll 在发牌时才扣）
+  chipBtns.forEach(c => c.addEventListener('click', () =>
+    rpc('blackout_bet', { p_code: myRoom, p_player: myId, p_amount: +c.dataset.amount })));
 
-  btnDeal.addEventListener('click', () => act(async () => {
-    if (!isHost || !room) return;
-    await updateRoom(r => {
-      if (r.phase === 'betting') {
-        const bettors = Object.entries(r.players || {}).filter(([, p]) => (p.bet || 0) > 0 && p.bankroll >= p.bet);
-        if (!bettors.length) return;
-        // deal: only seats with chips in the circle are dealt in
-        r.round = (r.round || 0) + 1;
-        const deck = createDeck();
-        let seq = 0;
-        const give = () => { const c = deck.pop(); c.id = myRoom + '-' + r.round + '-' + (seq++); return c; };
-        r.hands = {};
-        let delay = 0;
-        for (const [pid, p] of bettors) {
-          r.hands[pid] = [give(), give()];
-          p.bankroll -= p.bet;
-          p.net = null;
-          dealDelay.set(r.hands[pid][0].id, delay); delay += 0.16;
-          dealDelay.set(r.hands[pid][1].id, delay); delay += 0.16;
-        }
-        r.deck = deck;
-        r.dealer = [give(), give()];
-        dealDelay.set(r.dealer[0].id, delay); delay += 0.16;
-        dealDelay.set(r.dealer[1].id, delay);
+  btnClear.addEventListener('click', () =>
+    rpc('blackout_clear', { p_code: myRoom, p_player: myId }));
 
-        const dealerBJ = isTwoCard21(r.dealer);
-        r.dealerBJ = dealerBJ;
-        if (dealerBJ) {
-          settle(r);
-        } else {
-          r.phase = 'playing';
-          for (const [pid] of bettors) {
-            r.players[pid].status = isTwoCard21(r.hands[pid]) ? 'blackjack' : 'playing';
-          }
-          const first = bettors.find(([pid]) => r.players[pid].status === 'playing');
-          if (!first) { settle(r); }
-          else r.currentTurn = first[0];
-        }
-      } else if (r.phase === 'settled') {
-        // next round
-        r.phase = 'betting';
-        r.hands = {};
-        r.dealer = [];
-        r.dealerBJ = false;
-        r.currentTurn = null;
-        r.deck = createDeck();
-        for (const [, p] of Object.entries(r.players || {})) { p.bet = 0; p.status = p.bankroll < MIN_CHIP ? 'broke' : 'waiting'; p.net = null; }
-        for (const [, el] of handEls) el.querySelector('.cards').innerHTML = '';
-        resetCards();
-      }
-    });
-  }));
-
-  function settle(r) {
-    r.phase = 'settled';
-    r.currentTurn = null;
-    const dv = handValue(r.dealer || []);
-    for (const pid of Object.keys(r.hands || {})) {
-      const p = r.players[pid];
-      if (!p) continue;
-      const hv = handValue(r.hands[pid] || []);
-      const natural = p.status === 'blackjack';
-      let ret = 0;
-      if (natural && r.dealerBJ) { p.status = 'push'; ret = p.bet; }
-      else if (natural) { p.status = 'blackjack'; ret = p.bet * 2.5; }
-      else if (hv.bust) { p.status = 'bust'; ret = 0; }
-      else if (r.dealerBJ) { p.status = 'lose'; ret = 0; }
-      else if (dv.bust || hv.total > dv.total) { p.status = 'win'; ret = p.bet * 2; }
-      else if (hv.total < dv.total) { p.status = 'lose'; ret = 0; }
-      else { p.status = 'push'; ret = p.bet; }
-      p.net = ret - p.bet;
-      p.bankroll += ret;
-    }
-  }
-
-  btnHit.addEventListener('click', () => act(async () => {
-    await updateRoom(r => {
-      if (r.phase !== 'playing' || r.currentTurn !== myId) return;
-      const hand = r.hands[myId] || [];
-      if (!r.deck || !r.deck.length) return;
-      const c = r.deck.pop(); c.id = myRoom + '-' + (r.round || 0) + '-' + c.rank + c.suit + hand.length + Math.random().toString(36).slice(2, 5);
-      hand.push(c);
-      r.hands[myId] = hand;
-      const v = handValue(hand);
-      if (v.bust) { r.players[myId].status = 'bust'; advance(r); }
-      else if (v.total === 21) { r.players[myId].status = 'stand'; advance(r); }
-    });
-  }));
-
-  btnStand.addEventListener('click', () => act(async () => {
-    await updateRoom(r => {
-      if (r.phase !== 'playing' || r.currentTurn !== myId) return;
-      r.players[myId].status = 'stand';
-      advance(r);
-    });
-  }));
-
-  function advance(r) {
-    const pids = Object.keys(r.players);
-    const from = pids.indexOf(r.currentTurn);
-    for (let i = from + 1; i < pids.length; i++) {
-      const st = r.players[pids[i]].status;
-      if (st === 'playing') { r.currentTurn = pids[i]; return; }
-    }
-    // everyone done: the house plays
-    const dealer = [...(r.dealer || [])];
-    while (handValue(dealer).total < 17 && r.deck.length) {
-      const c = r.deck.pop(); c.id = 'house-' + (r.round || 0) + '-' + dealer.length;
-      dealer.push(c);
-    }
-    r.dealer = dealer;
-    settle(r);
-  }
+  btnDeal.addEventListener('click', () =>
+    rpc('blackout_deal', { p_code: myRoom, p_player: myId }));
 
   btnNext.addEventListener('click', () => btnDeal.click());
 
-  btnRestart.addEventListener('click', () => act(async () => {
-    await updateRoom(r => {
-      if (r.players[myId]) { r.players[myId].bankroll = START_BANKROLL; r.players[myId].status = 'waiting'; r.players[myId].brokeFlag = false; }
-    });
-  }));
+  btnHit.addEventListener('click', () =>
+    rpc('blackout_hit', { p_code: myRoom, p_player: myId }));
+
+  btnStand.addEventListener('click', () =>
+    rpc('blackout_stand', { p_code: myRoom, p_player: myId }));
+
+  btnRestart.addEventListener('click', () =>
+    rpc('blackout_restart', { p_code: myRoom, p_player: myId }));
 
   btnLeave.addEventListener('click', () => act(leaveTable));
 
@@ -1129,23 +1031,10 @@ async function loadSupabase() {
     btnCreate.disabled = true;
     const code = Math.random().toString(36).slice(2, 6).toUpperCase();
     myId = Math.random().toString(36).slice(2, 8);
-    const initialState = {
-      code,
-      phase: 'betting',
-      round: 0,
-      deck: createDeck(),
-      dealer: [],
-      hands: {},
-      currentTurn: null,
-      dealerBJ: false,
-      players: {
-        [myId]: { name, isHost: true, bankroll: START_BANKROLL, bet: 0, status: 'waiting', net: null }
-      }
-    };
-    const { error } = await client.from('rooms').insert([{ code, state: initialState }]);
+    const r = await callAction('blackout_create', { p_code: code, p_player: myId, p_name: name });
     btnCreate.disabled = false;
-    if (error) { setBar('err', 'Could not create the table: ' + error.message); return; }
-    await enterRoom(code, true);
+    if (!r) return;
+    await enterRoom(code);
   });
 
   btnJoin.addEventListener('click', async () => {
@@ -1155,16 +1044,10 @@ async function loadSupabase() {
     btnJoin.disabled = true;
     myId = Math.random().toString(36).slice(2, 8);
     myRoom = code;
-    const { data, error } = await client.from('rooms').select('state').eq('code', code).maybeSingle();
+    const r = await callAction('blackout_join', { p_code: code, p_player: myId, p_name: name });
     btnJoin.disabled = false;
-    if (error || !data) { setBar('err', 'No table with that code.'); return; }
-    const r = data.state;
-    if (Object.keys(r.players || {}).length >= 6) { setBar('err', 'That table is full (6 seats).'); return; }
-    const join = await updateRoom(x => {
-      x.players[myId] = { name, isHost: false, bankroll: START_BANKROLL, bet: 0, status: r.phase === 'betting' ? 'waiting' : 'watching', net: null };
-    });
-    if (!join) return;
-    await enterRoom(code, false);
+    if (!r) return;
+    await enterRoom(code);
   });
 
   joinRoomInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') btnJoin.click(); });
@@ -1191,7 +1074,7 @@ async function loadSupabase() {
         await sleep(800);
       }
       if (probeErr) throw new Error('database: ' + probeErr);
-      setBar('ok', 'Welcome to the underground (build 9). Take a seat.');
+      setBar('ok', 'Welcome to the underground (build 10). Take a seat.');
       setTimeout(() => { bar.hidden = true; }, 3500);
       btnCreate.disabled = false;
       btnJoin.disabled = false;
