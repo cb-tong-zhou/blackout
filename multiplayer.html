@@ -885,6 +885,7 @@ async function loadSupabase() {
         if (me.net > 0) parts.push(`You win <strong>${fmt(me.net)}</strong>.`);
         else if (me.net < 0) parts.push(`You lose <strong>${fmt(-me.net)}</strong>.`);
         else parts.push('Push. Your bet is returned.');
+        if (!me.isHost) parts.push('Waiting for the host to deal the next hand.');
         return parts.join(' ');
       }
     }
@@ -944,6 +945,9 @@ async function loadSupabase() {
   function applyState(r) {
     // the house slips our own hand into the reply; realtime updates don't carry it
     if (Object.prototype.hasOwnProperty.call(r, 'myHand')) myHand = r.myHand || [];
+    // stale-guard: an in-flight reply must never regress the table —
+    // the house stamps every saved state with a growing seq
+    if (room && (r.seq || 0) < (room.seq || 0)) { render(); return; }
     if (r.phase === 'betting') myHand = [];
     room = r;
     // our hand changed but this update couldn't carry our cards → fetch them
@@ -1111,7 +1115,7 @@ async function loadSupabase() {
         await sleep(800);
       }
       if (probeErr) throw new Error('database: ' + probeErr);
-      setBar('ok', 'Welcome to the underground (build 12). Take a seat.');
+      setBar('ok', 'Welcome to the underground (build 13). Take a seat.');
       setTimeout(() => { bar.hidden = true; }, 3500);
       btnCreate.disabled = false;
       btnJoin.disabled = false;

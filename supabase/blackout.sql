@@ -135,11 +135,14 @@ begin
   o_state := jsonb_set(o_state, '{currentTurn}', 'null'::jsonb);
 end $$;
 
--- ---------- shared persistence ----------
+-- ---------- shared persistence (bumps the state sequence number) ----------
 create or replace function public.bj_save(p_code text, st jsonb, sec jsonb)
-returns void language sql volatile as $$
+returns jsonb language sql volatile as $$
   update public.room_secrets set secret = sec where code = p_code;
-  update public.rooms set state = st, updated_at = now() where code = p_code;
+  update public.rooms
+    set state = jsonb_set(st, '{seq}', to_jsonb(coalesce((st->>'seq')::int, 0) + 1)), updated_at = now()
+    where code = p_code
+  returning state;
 $$;
 
 -- ---------- response wrapper: public state + the caller's own hand ----------
@@ -156,11 +159,13 @@ create or replace function public.blackout_create(p_code text, p_player text, p_
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare st jsonb; sec jsonb;
 begin
+  -- housekeeping: drop abandoned tables (everyone closed their tab)
+  delete from public.rooms where updated_at < now() - interval '12 hours';
   if exists (select 1 from public.rooms where code = p_code) then
     return jsonb_build_object('error', 'code already taken, try again');
   end if;
   st := jsonb_build_object(
-    'code', p_code, 'phase', 'betting', 'round', 0,
+    'code', p_code, 'phase', 'betting', 'round', 0, 'seq', 0,
     'seats', jsonb_build_array(p_player),
     'players', jsonb_build_object(p_player, jsonb_build_object(
       'name', left(coalesce(nullif(trim(p_name), ''), 'Player'), 14), 'isHost', true,
@@ -192,7 +197,7 @@ begin
       'bankroll', 1000, 'bet', 0,
       'status', case when st->>'phase' = 'betting' then 'waiting' else 'watching' end,
       'net', null, 'handCount', 0, 'handTotal', null)));
-  perform public.bj_save(p_code, st, sec);
+  st := public.bj_save(p_code, st, sec);
   return public.bj_reply(st, sec, p_player);
 end $$;
 
@@ -212,7 +217,7 @@ begin
   if cur + p_amount > (me->>'bankroll')::int then return jsonb_build_object('error', 'not enough chips'); end if;
 
   st := bj_set(st, '{players,'||p_player||',bet}', to_jsonb(cur + p_amount));
-  perform public.bj_save(p_code, st, sec);
+  st := public.bj_save(p_code, st, sec);
   return public.bj_reply(st, sec, p_player);
 end $$;
 
@@ -225,7 +230,7 @@ begin
   select secret into sec from public.room_secrets where code = p_code;
   if st->>'phase' <> 'betting' then return public.bj_reply(st, sec, p_player); end if;
   st := bj_set(st, '{players,'||p_player||',bet}', to_jsonb(0));
-  perform public.bj_save(p_code, st, sec);
+  st := public.bj_save(p_code, st, sec);
   return public.bj_reply(st, sec, p_player);
 end $$;
 
@@ -336,7 +341,7 @@ begin
     return jsonb_build_object('error', 'hand in play');
   end if;
 
-  perform public.bj_save(p_code, st, sec);
+  st := public.bj_save(p_code, st, sec);
   return public.bj_reply(st, sec, p_player);
 end $$;
 
@@ -374,7 +379,7 @@ begin
     select * from public.bj_advance(st, sec) into st, sec;
   end if;
 
-  perform public.bj_save(p_code, st, sec);
+  st := public.bj_save(p_code, st, sec);
   return public.bj_reply(st, sec, p_player);
 end $$;
 
@@ -393,7 +398,7 @@ begin
 
   st := bj_set(st, '{players,'||p_player||',status}', '"stand"');
   select * from public.bj_advance(st, sec) into st, sec;
-  perform public.bj_save(p_code, st, sec);
+  st := public.bj_save(p_code, st, sec);
   return public.bj_reply(st, sec, p_player);
 end $$;
 
@@ -412,7 +417,7 @@ begin
   st := bj_set(st, '{players,'||p_player||',status}', '"waiting"');
   st := bj_set(st, '{players,'||p_player||',bet}', to_jsonb(0));
   st := bj_set(st, '{players,'||p_player||',net}', 'null'::jsonb);
-  perform public.bj_save(p_code, st, sec);
+  st := public.bj_save(p_code, st, sec);
   return public.bj_reply(st, sec, p_player);
 end $$;
 
@@ -457,7 +462,7 @@ begin
     end if;
   end if;
 
-  perform public.bj_save(p_code, st, sec);
+  st := public.bj_save(p_code, st, sec);
   return public.bj_reply(st, sec, p_player);
 end $$;
 
