@@ -829,21 +829,20 @@ async function loadSupabase() {
       el.classList.toggle('out', p.status === 'broke');
       el.querySelector('.hand-name').innerHTML = esc(p.name || 'Player') + (p.isHost ? ' · host' : '') + (pid === myId ? ' (you)' : '');
 
-      // Card privacy: we only ever hold our own hand. Everyone else is
-      // rendered as face-down cards (count) plus their running total.
+      // Card privacy: we only ever hold our own hand. Everyone else — and
+      // ourselves for the split second before the house delivers our cards —
+      // is rendered as face-down cards plus the running total.
       const mine = pid === myId;
-      const cards = mine ? myHand : Array.from({ length: p.handCount || 0 }, (_, i) => ({ id: pid + '-c' + i, rank: '?', suit: '?' }));
+      const back = (idp, n) => Array.from({ length: n }, (_, i) => ({ id: idp + '-c' + i, rank: '?', suit: '?' }));
+      const cards = (mine && myHand.length) ? myHand : back(pid, p.handCount || 0);
       syncCards(el.querySelector('.cards'), cards, (c) => c.rank === '?');
       const total = el.querySelector('.total');
-      if (mine && cards.length) {
-        const lab = labelFor(cards, room.phase);
+      const lab = (mine && myHand.length) ? labelFor(myHand, room.phase)
+        : (p.handTotal != null ? { text: String(p.handTotal), cls: '' } : null);
+      if (lab) {
         total.hidden = false;
         total.textContent = lab.text;
         total.className = 'pill total ' + lab.cls;
-      } else if (!mine && p.handTotal != null) {
-        total.hidden = false;
-        total.textContent = String(p.handTotal);
-        total.className = 'pill total';
       } else { total.hidden = true; }
       el.querySelector('.bet').textContent = p.bet > 0 ? fmt(p.bet) : '';
 
@@ -923,11 +922,34 @@ async function loadSupabase() {
   }
 
   let seenCards = new Set(), lastAnimRound = -1;
+  let fetchingHand = false;
+  /** Privacy: updates triggered by OTHER players (the host dealing, etc.)
+   *  can never carry our cards. When our hand changed without us acting,
+   *  go ask the house for our own hand. */
+  async function fetchMyHand() {
+    if (fetchingHand || !client || !myRoom) return;
+    fetchingHand = true;
+    const code = myRoom;
+    try {
+      const { data, error } = await client.rpc('blackout_state', { p_code: code, p_player: myId });
+      if (code === myRoom && !error && data && !data.error) applyState(data);
+    } finally {
+      fetchingHand = false;
+      // if the table moved again while we were fetching, chase it
+      const meP = room && room.players && room.players[myId];
+      const want = meP ? (meP.handCount || 0) : 0;
+      if (want > 0 && myHand.length !== want) fetchMyHand();
+    }
+  }
   function applyState(r) {
     // the house slips our own hand into the reply; realtime updates don't carry it
     if (Object.prototype.hasOwnProperty.call(r, 'myHand')) myHand = r.myHand || [];
     if (r.phase === 'betting') myHand = [];
     room = r;
+    // our hand changed but this update couldn't carry our cards → fetch them
+    const meP = room.players && room.players[myId];
+    const want = meP ? (meP.handCount || 0) : 0;
+    if (want > 0 && myHand.length !== want) fetchMyHand();
     // schedule the deal-in animation for cards first seen in this round
     if ((room.round || 0) !== lastAnimRound) { lastAnimRound = room.round || 0; seenCards = new Set(); dealDelay.clear(); }
     let delay = 0;
@@ -1089,7 +1111,7 @@ async function loadSupabase() {
         await sleep(800);
       }
       if (probeErr) throw new Error('database: ' + probeErr);
-      setBar('ok', 'Welcome to the underground (build 11). Take a seat.');
+      setBar('ok', 'Welcome to the underground (build 12). Take a seat.');
       setTimeout(() => { bar.hidden = true; }, 3500);
       btnCreate.disabled = false;
       btnJoin.disabled = false;
