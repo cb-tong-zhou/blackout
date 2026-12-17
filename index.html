@@ -187,6 +187,19 @@
 
   .hud { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
   .hud-left { display: flex; gap: 8px; }
+  .story-hud { flex: 0 0 100%; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 18px; font-family: Georgia, serif; font-size: 0.76rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--brass); }
+  .story-hud .story-chapter { font-family: var(--display); font-weight: 700; color: var(--title); text-shadow: 0 0 12px rgba(var(--ember), .35); }
+  .story-bank { font-family: var(--display); font-size: 0.9rem; letter-spacing: 0.12em; color: var(--brass); }
+  .story-bank b { color: var(--title); }
+  .btn.chapter { flex-direction: column; align-items: stretch; text-align: left; gap: 5px; letter-spacing: 0.04em; text-indent: 0; text-transform: none; cursor: pointer; }
+  .btn.chapter .ch-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  .btn.chapter .ch-name { font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; }
+  .btn.chapter .ch-state { font-size: 0.68rem; letter-spacing: 0.18em; text-transform: uppercase; color: var(--brass); white-space: nowrap; }
+  .btn.chapter .ch-rival { font-style: italic; font-family: var(--body); font-size: 0.95rem; color: var(--cream); }
+  .btn.chapter .ch-goal { font-size: 0.8rem; color: var(--brass); }
+  .btn.chapter .ch-reward { font-size: 0.72rem; letter-spacing: 0.06em; color: var(--brass-dim); }
+  .btn.chapter.done .ch-state { color: #9fd8a8; }
+  .btn.chapter.locked { opacity: 0.55; cursor: not-allowed; }
   .shoe {
     display: flex; align-items: center; gap: 10px;
     font-family: var(--display); font-size: 0.7rem; letter-spacing: 0.18em; text-transform: uppercase; color: var(--brass);
@@ -398,6 +411,18 @@
         <button class="btn reveal" style="--d:.4s" type="button" data-action="back">Back</button>
       </div>
     </section>
+
+    <section class="screen" id="screen-story" aria-labelledby="story-heading" hidden>
+      <h2 class="heading reveal" id="story-heading">Story Mode</h2>
+      <p class="note reveal" style="--d:.1s">Five rooms down the corridor. Five bosses. One night in the underground.</p>
+      <div class="rule reveal" style="--d:.15s"></div>
+      <p class="story-bank reveal" style="--d:.2s">Story winnings <b id="story-bank">$0</b></p>
+      <div class="menu wide" id="story-list"></div>
+      <div class="menu wide">
+        <button class="btn small reveal" style="--d:.3s" type="button" id="btn-story-reset" data-action="story-reset">Reset story progress</button>
+        <button class="btn reveal" style="--d:.35s" type="button" data-action="back">Back</button>
+      </div>
+    </section>
   </main>
 
   <!-- ===== The table ===== -->
@@ -407,6 +432,11 @@
         <button class="btn small" type="button" data-action="leave">Leave table</button>
         <button class="btn small" type="button" data-action="rules">Rules</button>
         <button class="btn small" type="button" data-action="history">History</button>
+      </div>
+      <div class="story-hud" id="story-hud" hidden>
+        <span class="story-chapter" id="story-chapter"></span>
+        <span id="story-goal"></span>
+        <span id="story-meta"></span>
       </div>
       <div class="shoe" aria-label="Shoe status">
         <span>Shoe <b id="shoe-count">312</b></span>
@@ -491,6 +521,14 @@
       <h2 class="heading" id="history-title">Recent rounds</h2>
       <div class="rules-body" id="history-body"></div>
       <div class="actions"><button class="btn" type="button" data-action="close-history">Close</button></div>
+    </div>
+  </div>
+
+  <div class="overlay" id="dlg-story" data-overlay hidden>
+    <div class="dialog small" role="alertdialog" aria-modal="true" aria-labelledby="story-dlg-title" tabindex="-1">
+      <h2 class="heading" id="story-dlg-title">Chapter cleared</h2>
+      <p class="note" id="story-dlg-body"></p>
+      <div class="actions" id="story-dlg-actions"></div>
     </div>
   </div>
 
@@ -709,6 +747,12 @@
         if (raw != null) { const n = Number(raw); if (!isNaN(n)) saved = n; }
       } catch (e) { /* storage unavailable */ }
       this.bankroll = opts.bankroll != null ? opts.bankroll : saved;
+      // Story mode can run this same engine with per-chapter rules:
+      this.storyMode = !!opts.storyMode;            // story rounds skip the free-play save slots
+      this.chapterId = opts.chapterId || null;
+      this.minBet = opts.minBet != null ? opts.minBet : RULES.minBet;
+      this.maxBet = opts.maxBet != null ? opts.maxBet : RULES.maxBet;
+      this.dealerHitsSoft17 = !!opts.dealerHitsSoft17;
       this.pending = 0;          // the bet being placed
       this.lastBet = 0;
       this.phase = 'betting';    // betting | insurance | player | dealer | settled | broke
@@ -729,20 +773,23 @@
 
     _save() {
       try {
-        localStorage.setItem('blackout.bankroll', String(this.bankroll));
-        localStorage.setItem('blackout.history', JSON.stringify(this.history.slice(-this.maxHistory)));
+        // story chapters keep their own progress; never touch the free-play slots
+        if (!this.storyMode) {
+          localStorage.setItem('blackout.bankroll', String(this.bankroll));
+          localStorage.setItem('blackout.history', JSON.stringify(this.history.slice(-this.maxHistory)));
+        }
       } catch (e) { /* storage unavailable */ }
     }
 
     /* ----- betting ----- */
     addBet(amount) {
       if (this.phase !== 'betting') return false;
-      if (this.pending + amount > RULES.maxBet || this.pending + amount > this.bankroll) return false;
+      if (this.pending + amount > this.maxBet || this.pending + amount > this.bankroll) return false;
       this.pending += amount;
       return true;
     }
     clearBet() { if (this.phase === 'betting') this.pending = 0; }
-    canDeal() { return this.phase === 'betting' && this.pending >= RULES.minBet && this.pending <= RULES.maxBet && this.pending <= this.bankroll; }
+    canDeal() { return this.phase === 'betting' && this.pending >= this.minBet && this.pending <= this.maxBet && this.pending <= this.bankroll; }
 
     /** Begins a round. */
     deal() {
@@ -910,7 +957,7 @@
     _dealerNeedsCard() {
       if (!this.hands.some(h => !handValue(h.cards).bust)) return false;     // every hand busted: the dealer does not draw
       const v = handValue(this.dealer.cards);
-      return v.total < 17 || (RULES.dealerHitsSoft17 && v.total === 17 && v.soft);
+      return v.total < 17 || (this.dealerHitsSoft17 && v.total === 17 && v.soft);
     }
     /** Returns true if the dealer drew a card; false when the dealer is finished (and the round is settled). */
     dealerStep() {
@@ -975,11 +1022,11 @@
       if (this.shoe.needsShuffle()) { this.shoe.shuffle(); shuffled = true; }
       this.roundNet = 0;
       this.active = 0;
-      if (this.bankroll < RULES.minBet) { this.phase = 'broke'; this.pending = 0; }
+      if (this.bankroll < this.minBet) { this.phase = 'broke'; this.pending = 0; }
       else {
         this.phase = 'betting';
-        const keep = Math.floor(Math.min(this.lastBet, RULES.maxBet, this.bankroll) / 500) * 500;
-        this.pending = keep >= RULES.minBet ? keep : 0;
+        const keep = Math.floor(Math.min(this.lastBet, this.maxBet, this.bankroll) / 500) * 500;
+        this.pending = keep >= this.minBet ? keep : 0;
       }
       return { shuffled };
     }
@@ -988,7 +1035,7 @@
       if (this.phase === 'insurance' || this.phase === 'player' || this.phase === 'dealer') {
         this._collect();
         this.roundNet = 0;
-        this.phase = this.bankroll < RULES.minBet ? 'broke' : 'betting';
+        this.phase = this.bankroll < this.minBet ? 'broke' : 'betting';
         this.pending = 0;
       } else if (this.phase === 'settled') {
         this.nextRound();
@@ -1408,10 +1455,10 @@
    * ================================================================== */
   const menuUi = $('menu-ui');
   const tableUi = $('table-ui');
-  const screens = { menu: $('screen-menu'), settings: $('screen-settings') };
+  const screens = { menu: $('screen-menu'), settings: $('screen-settings'), story: $('screen-story') };
   const farewell = $('farewell');
   const btnSmoke = $('btn-smoke'), btnFlicker = $('btn-flicker'), btnFullscreen = $('btn-fullscreen'), btnReturn = $('btn-return');
-  const dlgRules = $('dlg-rules'), dlgLeave = $('dlg-leave'), dlgHistory = $('dlg-history');
+  const dlgRules = $('dlg-rules'), dlgLeave = $('dlg-leave'), dlgHistory = $('dlg-history'), dlgStory = $('dlg-story');
   let current = 'menu', mode = 'menu', lastFocus = null;
 
   function show(name) {
@@ -1461,7 +1508,7 @@
     if (lastFocus && lastFocus.isConnected && lastFocus.offsetParent !== null) lastFocus.focus({ preventScroll: true });
     lastFocus = null;
   }
-  const dialogOpen = () => !dlgRules.hidden || !dlgLeave.hidden;
+  const dialogOpen = () => !dlgRules.hidden || !dlgLeave.hidden || !dlgStory.hidden;
 
   function rulesHTML() {
     const R = RULES;
@@ -1526,7 +1573,10 @@
   const el = {
     dealerCards: $('dealer-cards'), dealerTotal: $('dealer-total'), hands: $('hands'), banner: $('banner'), bank: $('bank'),
     shoeCount: $('shoe-count'), shoeFill: $('shoe-fill'), shoeCut: $('shoe-cut'), betspot: $('betspot'), betspotAmount: $('betspot-amount'),
-    betAmount: $('bet-amount'),
+    betAmount: $('bet-amount'), betLimits: $('bet-limits'),
+    storyHud: $('story-hud'), storyChapter: $('story-chapter'), storyGoal: $('story-goal'), storyMeta: $('story-meta'),
+    storyBank: $('story-bank'), storyList: $('story-list'),
+    storyDlgTitle: $('story-dlg-title'), storyDlgBody: $('story-dlg-body'), storyDlgActions: $('story-dlg-actions'),
     panels: { bet: $('panel-bet'), insurance: $('panel-insurance'), play: $('panel-play'), next: $('panel-next'), broke: $('panel-broke') },
     chips: Array.from(document.querySelectorAll('.chipbtn')),
     clear: $('btn-clear'), deal: $('btn-deal'), yes: $('btn-insure-yes'), no: $('btn-insure-no'),
@@ -1534,6 +1584,87 @@
   };
   let busy = false, epoch = 0, resultsHold = false, notice = '';
   const holdDown = new Set(), dealDelay = new Map(), cardEls = new Map(), handEls = [];
+
+  /* ==================================================================
+   *  STORY MODE — five rooms, five bosses, one night.
+   *  Progress lives in localStorage under 'blackout.storyProgress',
+   *  fully separate from the free-play bankroll.
+   * ================================================================== */
+  const STORY = [
+    { id: 'chapter-1', num: 1, name: 'The Back Room', rival: 'Fat Tony',
+      intro: 'A smoke-choked room behind the laundry. Fat Tony watches you count your first stack. Walk out with $1,000.',
+      startBankroll: 50000, minBet: 500, maxBet: 50000,
+      goal: { type: 'bankroll', target: 100000 }, reward: 50000,
+      specialRules: [], unlock: null },
+    { id: 'chapter-2', num: 2, name: 'The Velvet Room', rival: 'Madame Zora',
+      intro: 'Red velvet and whispered odds. Madame Zora deals faster than she smiles — and splitting is not allowed at her table.',
+      startBankroll: 100000, minBet: 500, maxBet: 50000,
+      goal: { type: 'rounds', target: 5 }, maxRounds: 15, reward: 100000,
+      specialRules: ['noSplit'], unlock: 'chapter-1' },
+    { id: 'chapter-3', num: 3, name: 'The Cellar', rival: 'Silas the Silent',
+      intro: 'No windows. No talk. Silas has never said a word — he just pushes the chips. Doubling down is off the table tonight.',
+      startBankroll: 150000, minBet: 500, maxBet: 50000,
+      goal: { type: 'winStreak', target: 3 }, reward: 150000,
+      specialRules: ['noDouble'], unlock: 'chapter-2' },
+    { id: 'chapter-4', num: 4, name: 'The Upper Table', rival: 'Victor Cross',
+      intro: 'The penthouse floor. Victor Cross tips the dealer to hit soft 17. The stakes go up — and so does the house edge.',
+      startBankroll: 200000, minBet: 500, maxBet: 100000,
+      goal: { type: 'bankroll', target: 500000 }, reward: 250000,
+      specialRules: ['dealerHitsSoft17'], unlock: 'chapter-3' },
+    { id: 'chapter-5', num: 5, name: 'The Boss Table', rival: 'The House',
+      intro: 'The last door in the corridor. The House itself deals. Twenty hands to turn $3,000 into $10,000 — or the night is over.',
+      startBankroll: 300000, minBet: 500, maxBet: 200000,
+      goal: { type: 'bankroll', target: 1000000 }, maxRounds: 20, reward: 500000,
+      specialRules: ['noSplit', 'noDouble'], unlock: 'chapter-4' }
+  ];
+
+  const Story = {
+    KEY: 'blackout.storyProgress',
+    data: { unlocked: ['chapter-1'], completed: [], storyBankroll: 0, active: null },
+    load() {
+      try {
+        const raw = localStorage.getItem(this.KEY);
+        if (raw) {
+          const d = JSON.parse(raw);
+          if (d && Array.isArray(d.unlocked)) this.data = Object.assign(this.data, d);
+        }
+      } catch (e) { /* storage unavailable */ }
+      if (!this.data.unlocked.includes('chapter-1')) this.data.unlocked.push('chapter-1');
+    },
+    save() { try { localStorage.setItem(this.KEY, JSON.stringify(this.data)); } catch (e) {} },
+    chapter(id) { return STORY.find(c => c.id === id) || null; },
+    isUnlocked(id) { return this.data.unlocked.includes(id); },
+    isCompleted(id) { return this.data.completed.includes(id); },
+    goalText(ch) {
+      const g = ch.goal;
+      if (g.type === 'bankroll') return 'Walk out with ' + fmt(g.target);
+      if (g.type === 'rounds') return 'Win ' + g.target + ' hands within ' + (ch.maxRounds || '?');
+      if (g.type === 'winStreak') return 'Win ' + g.target + ' hands in a row';
+      return '';
+    },
+    rulesText(ch) {
+      const m = { noSplit: 'No splitting', noDouble: 'No doubling down', dealerHitsSoft17: 'Dealer hits soft 17' };
+      return ch.specialRules.map(r => m[r] || r).join(' · ');
+    },
+    reset() {
+      this.data = { unlocked: ['chapter-1'], completed: [], storyBankroll: 0, active: null };
+      this.save();
+    }
+  };
+  Story.load();
+
+  /** Pure goal check for one finished round: 'win' | 'lose' | null. */
+  function storyEvaluate(ch, a, bankroll) {
+    const g = ch.goal;
+    if (g.type === 'bankroll' && bankroll >= g.target) return 'win';
+    if (g.type === 'rounds') {
+      if (a.roundsWon >= g.target) return 'win';
+      if (ch.maxRounds && a.roundsPlayed >= ch.maxRounds) return 'lose';
+    }
+    if (g.type === 'winStreak' && a.streak >= g.target) return 'win';
+    if (bankroll < ch.minBet) return 'lose';      // cannot sit another hand
+    return null;
+  }
   const sleep = (ms) => new Promise(r => setTimeout(r, reduceMotion ? Math.min(ms, 60) : ms));
   /** Waits, and reports false if the player left the table in the meantime. */
   async function pause(ms) { const e = epoch; await sleep(ms); return e === epoch; }
@@ -1684,25 +1815,27 @@
     const showIns = p === 'insurance';
     const showPlay = p === 'player' || p === 'dealer';
     const done = p === 'settled' && !resultsHold;
-    const showNext = done && game.bankroll >= RULES.minBet;
-    const showBroke = p === 'broke' || (done && game.bankroll < RULES.minBet);
+    const showNext = done && !game.storyMode && game.bankroll >= RULES.minBet;
+    const showBroke = !game.storyMode && (p === 'broke' || (done && game.bankroll < RULES.minBet));
     P.bet.hidden = !showBet; P.insurance.hidden = !showIns; P.play.hidden = !showPlay; P.next.hidden = !showNext; P.broke.hidden = !showBroke;
 
     if (showBet) {
-      el.chips.forEach(c => { const a = +c.dataset.amount; c.disabled = busy || game.pending + a > RULES.maxBet || game.pending + a > game.bankroll; });
+      el.chips.forEach(c => { const a = +c.dataset.amount; c.disabled = busy || game.pending + a > game.maxBet || game.pending + a > game.bankroll; });
       el.clear.disabled = busy || game.pending === 0;
       el.deal.disabled = busy || !game.canDeal();
       el.betAmount.textContent = fmt(game.pending);
+      el.betLimits.textContent = 'Table limits ' + fmt(game.minBet) + ' to ' + fmt(game.maxBet);
     }
     if (showIns) {
       el.yes.textContent = 'Take insurance ' + fmt(game.insuranceCost());
       el.yes.disabled = el.no.disabled = busy;
     }
     if (showPlay) {
+      const rules = game.chapterId ? (Story.chapter(game.chapterId).specialRules || []) : [];
       el.hit.disabled = busy || !game.canHit();
       el.stand.disabled = busy || !game.canStand();
-      el.double.disabled = busy || !game.canDouble();
-      el.split.disabled = busy || !game.canSplit();
+      el.double.disabled = busy || !game.canDouble() || rules.includes('noDouble');
+      el.split.disabled = busy || !game.canSplit() || rules.includes('noSplit');
     }
     el.next.disabled = busy;
   }
@@ -1719,6 +1852,7 @@
     renderDealer();
     renderHands();
     el.banner.innerHTML = '<span>' + bannerHTML() + '</span>';
+    renderStoryHud();
     renderPanels();
     keepFocusSensible();
   }
@@ -1747,6 +1881,8 @@
       resultsHold = true; render();
       if (!(await pause(1000))) return;
       resultsHold = false; render();
+      if (game.storyMode) storyAfterRound();      // may open the chapter win/lose dialog
+      render();
     } else if (game.phase === 'dealer') {
       await runDealer();
     }
@@ -1824,6 +1960,7 @@
     if (b) b.focus({ preventScroll: true });
   }
   function leaveTable() {
+    if (game.storyMode) { leaveStoryToMap(); return; }
     epoch++; busy = false; resultsHold = false; notice = '';
     game.abandonRound();
     resetTableDom();
@@ -1838,6 +1975,190 @@
     else leaveTable();
   }
 
+  /* ==================================================================
+   *  STORY MODE FLOW
+   * ================================================================== */
+  function renderStoryList() {
+    el.storyBank.textContent = fmt(Story.data.storyBankroll);
+    el.storyList.innerHTML = '';
+    for (const ch of STORY) {
+      const unlocked = Story.isUnlocked(ch.id), done = Story.isCompleted(ch.id);
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn chapter reveal' + (unlocked ? '' : ' locked') + (done ? ' done' : '');
+      b.style.setProperty('--d', (0.06 * ch.num) + 's');
+      b.dataset.action = 'story-enter';
+      b.dataset.chapter = ch.id;
+      if (!unlocked) b.disabled = true;
+      const resume = Story.data.active && Story.data.active.id === ch.id;
+      b.innerHTML =
+        '<span class="ch-top"><span class="ch-name">' + ch.num + ' · ' + ch.name + '</span>' +
+        '<span class="ch-state">' + (done ? 'Cleared ✓' : unlocked ? (resume ? 'Resume' : 'Enter') : 'Locked') + '</span></span>' +
+        '<span class="ch-rival">vs ' + ch.rival + '</span>' +
+        '<span class="ch-goal">' + Story.goalText(ch) + (ch.specialRules.length ? ' · ' + Story.rulesText(ch) : '') + '</span>' +
+        '<span class="ch-reward">' + (unlocked ? 'Reward ' + fmt(ch.reward) : 'Clear the previous room first') + '</span>';
+      el.storyList.appendChild(b);
+    }
+  }
+
+  function applyChapter(ch, bankroll) {
+    game.storyMode = true;
+    game.chapterId = ch.id;
+    game.minBet = ch.minBet; game.maxBet = ch.maxBet;
+    game.dealerHitsSoft17 = ch.specialRules.includes('dealerHitsSoft17');
+    game.bankroll = bankroll;
+    game.pending = 0; game.lastBet = 0; game.roundNet = 0;
+    game.insurance = null; game.dealerBlackjack = false;
+    game.history = []; game.roundNumber = 0; game.active = 0;
+    game.hands = []; game.dealer = { cards: [], holeHidden: true };
+    game.phase = 'betting';
+    game.shoe.shuffle();
+  }
+
+  function enterChapter(id) {
+    const ch = Story.chapter(id);
+    if (!ch || !Story.isUnlocked(id)) return;
+    const resume = Story.data.active && Story.data.active.id === id ? Story.data.active : null;
+    applyChapter(ch, resume ? resume.bankroll : ch.startBankroll);
+    Story.data.active = resume || { id, bankroll: ch.startBankroll, roundsWon: 0, streak: 0, roundsPlayed: 0, busted: false };
+    Story.save();
+    epoch++; busy = false; resultsHold = false;
+    notice = resume ? 'Back to ' + ch.name + '. Your chips are where you left them.' : ch.intro;
+    resetTableDom();
+    closeDialog(dlgStory);
+    enterTable();
+    render();
+  }
+
+  function restoreFreePlay() {
+    game.storyMode = false; game.chapterId = null;
+    game.minBet = RULES.minBet; game.maxBet = RULES.maxBet;
+    game.dealerHitsSoft17 = false;
+    try {
+      const raw = localStorage.getItem('blackout.bankroll');
+      const n = raw != null ? Number(raw) : NaN;
+      if (!isNaN(n)) game.bankroll = n;
+    } catch (e) {}
+    game.pending = 0; game.lastBet = 0; game.roundNet = 0;
+    game.history = [];
+    try { const raw = localStorage.getItem('blackout.history'); game.history = raw ? JSON.parse(raw) : []; } catch (e) { game.history = []; }
+    game.insurance = null; game.dealerBlackjack = false; game.roundNumber = 0; game.active = 0;
+    game.hands = []; game.dealer = { cards: [], holeHidden: true };
+    game.phase = game.bankroll < game.minBet ? 'broke' : 'betting';
+    game.shoe.shuffle();
+  }
+
+  function leaveStoryToMap() {
+    epoch++; busy = false; resultsHold = false; notice = '';
+    if (game.storyMode) {
+      game.abandonRound();
+      if (Story.data.active) { Story.data.active.bankroll = game.bankroll; Story.save(); }
+    }
+    resetTableDom();
+    closeDialog(dlgLeave); closeDialog(dlgStory);
+    setMode('menu');
+    show('story');
+    renderStoryList();
+  }
+
+  function storyAfterRound() {
+    const ch = Story.chapter(game.chapterId);
+    const a = Story.data.active;
+    if (!ch || !a || a.id !== ch.id) return;
+    a.bankroll = game.bankroll;
+    a.roundsPlayed++;
+    if (game.roundNet > 0) { a.roundsWon = (a.roundsWon || 0) + 1; a.streak = (a.streak || 0) + 1; }
+    else a.streak = 0;
+    if (game.hands.some(h => h.result === 'bust')) a.busted = true;
+    const outcome = storyEvaluate(ch, a, game.bankroll);
+    if (outcome === 'win') storyWin(ch);
+    else if (outcome === 'lose') storyLose(ch);
+    Story.save();
+  }
+
+  function storyWin(ch) {
+    if (!Story.isCompleted(ch.id)) {
+      Story.data.completed.push(ch.id);
+      Story.data.storyBankroll += ch.reward;
+      const next = STORY.find(c => c.unlock === ch.id);
+      if (next && !Story.isUnlocked(next.id)) Story.data.unlocked.push(next.id);
+    }
+    Story.data.active = null;
+    Story.save();
+    openStoryDialog(true, ch);
+  }
+  function storyLose(ch) {
+    Story.data.active = null;
+    Story.save();
+    openStoryDialog(false, ch);
+  }
+
+  function openStoryDialog(win, ch) {
+    const next = STORY.find(c => c.unlock === ch.id);
+    el.storyDlgTitle.textContent = win ? 'Chapter cleared' : 'Chapter failed';
+    let body;
+    if (win) {
+      body = 'You clean out ' + ch.rival + ' at ' + ch.name + '. <strong>+' + fmt(ch.reward) + '</strong> to your story winnings.';
+      if (!next) body += ' That was the last door in the corridor. The underground is yours.';
+    } else {
+      const why = ch.goal.type === 'rounds' ? 'The hands ran out. ' : ch.goal.type === 'winStreak' ? 'The streak broke. ' : 'The chips ran out. ';
+      body = why + ch.rival + ' nods at the door. ' + ch.name + ' keeps its money — for now.';
+    }
+    el.storyDlgBody.innerHTML = body;
+    const acts = el.storyDlgActions;
+    acts.innerHTML = '';
+    const mk = (label, action, primary) => {
+      const b = document.createElement('button');
+      b.className = 'btn' + (primary ? ' primary' : '');
+      b.type = 'button';
+      b.textContent = label;
+      b.dataset.action = action;
+      acts.appendChild(b);
+      return b;
+    };
+    if (win) {
+      if (next) { mk('Back to map', 'story-map'); mk('Next chapter', 'story-enter', true).dataset.chapter = next.id; }
+      else mk('Back to map', 'story-map', true);
+    } else {
+      mk('Back to map', 'story-map');
+      mk('Retry chapter', 'story-retry', true).dataset.chapter = ch.id;
+    }
+    openDialog(dlgStory);
+  }
+
+  function renderStoryHud() {
+    const ch = game.storyMode ? Story.chapter(game.chapterId) : null;
+    const a = game.storyMode ? Story.data.active : null;
+    el.storyHud.hidden = !(ch && a);
+    if (!(ch && a)) return;
+    el.storyChapter.textContent = 'Chapter ' + ch.num + ' — ' + ch.name + ' · vs ' + ch.rival;
+    const g = ch.goal;
+    let goal;
+    if (g.type === 'bankroll') goal = 'Bankroll <b>' + fmt(Math.max(0, game.bankroll)) + '</b> / ' + fmt(g.target);
+    else if (g.type === 'rounds') goal = 'Wins <b>' + (a.roundsWon || 0) + '</b> / ' + g.target;
+    else goal = 'Streak <b>' + (a.streak || 0) + '</b> / ' + g.target;
+    el.storyGoal.innerHTML = goal;
+    let meta = Story.rulesText(ch);
+    if (ch.maxRounds) meta += (meta ? ' · ' : '') + 'Hand ' + Math.min(a.roundsPlayed, ch.maxRounds) + ' of ' + ch.maxRounds;
+    el.storyMeta.textContent = meta;
+  }
+
+  let storyResetArmed = false, storyResetTimer = 0;
+  function onStoryReset(btn) {
+    if (!storyResetArmed) {
+      storyResetArmed = true;
+      btn.textContent = 'Tap again to wipe all progress';
+      clearTimeout(storyResetTimer);
+      storyResetTimer = setTimeout(() => { storyResetArmed = false; btn.textContent = 'Reset story progress'; }, 2600);
+    } else {
+      storyResetArmed = false;
+      clearTimeout(storyResetTimer);
+      btn.textContent = 'Reset story progress';
+      Story.reset();
+      renderStoryList();
+    }
+  }
+
   /* ---------- clicks and keys ---------- */
   stage.addEventListener('click', (e) => {
     const t = e.target;
@@ -1848,7 +2169,21 @@
     const b = t.closest('[data-action]');
     if (!b || b.disabled) return;
     switch (b.dataset.action) {
-      case 'start': enterTable(); break;
+      case 'start':
+        if (game.chapterId) restoreFreePlay();     // coming back from a story chapter
+        resetTableDom();
+        enterTable();
+        render();
+        break;
+      case 'story': show('story'); renderStoryList(); break;
+      case 'story-enter': if (b.dataset.chapter) enterChapter(b.dataset.chapter); break;
+      case 'story-retry': if (b.dataset.chapter) enterChapter(b.dataset.chapter); break;
+      case 'story-map':
+        closeDialog(dlgStory);
+        show('story');
+        renderStoryList();
+        break;
+      case 'story-reset': onStoryReset(b); break;
       case 'settings': show('settings'); break;
       case 'back': show('menu'); break;
       case 'rules': openDialog(dlgRules); break;
@@ -1882,6 +2217,7 @@
     if (e.key === 'Escape') {
       if (!dlgRules.hidden) closeDialog(dlgRules);
       else if (!dlgLeave.hidden) closeDialog(dlgLeave);
+      else if (!dlgStory.hidden) { closeDialog(dlgStory); show('story'); renderStoryList(); }
       else if (!farewell.hidden) returnToTable();
       else if (mode === 'table') requestLeave();
       else if (current !== 'menu') show('menu');
@@ -1889,10 +2225,10 @@
     }
     if (mode !== 'table' || dialogOpen() || busy || e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
-    if (k === 'h' && game.canHit()) act(() => game.hit());
+    if (k === 'h' && !el.hit.disabled && game.canHit()) act(() => game.hit());
     else if (k === 's' && game.canStand()) act(() => game.stand());
-    else if (k === 'd' && game.canDouble()) act(() => game.double());
-    else if (k === 'p' && game.canSplit()) act(() => game.split());
+    else if (k === 'd' && !el.double.disabled && game.canDouble()) act(() => game.double());
+    else if (k === 'p' && !el.split.disabled && game.canSplit()) act(() => game.split());
     else if (k === 'r' && game.canSurrender()) act(() => game.surrender());
   });
 
@@ -1900,7 +2236,7 @@
   paintToggles();
 
   // handy for testing from the browser console
-  window.Blackout = { game, Engine: E };
+  window.Blackout = { game, Engine: E, Story, STORY };
 
   new ResizeObserver(resize).observe(stage);
   resize();
